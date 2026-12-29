@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>이삿짐 시뮬레이터 · WASM Lab</title>
+  <link rel="icon" href="./icon.svg">
+  <link rel="stylesheet" href="./lab.css">
+  <link rel="stylesheet" href="./style.css">
+  <meta name="description" content="실제 치수의 SimReady 가구를 Sculta로 만든 문·복도·계단으로 옮기고, C#이 통과 경로와 최소 폭을 계산합니다.">
+  <link rel="preload" id="webassembly">
+  <script type="importmap"></script>
+  <script type="module" src="./app.js"></script>
+</head>
+<body data-lab="moving">
+  <header id="topbar">
+    <div class="bar-content">
+      <a class="brand" href="https://christian289-playground.github.io/dotnetwasm-toy/" aria-label="WASM Lab 홈"><img src="./icon.svg" width="32" height="32" alt="">WASM Lab</a>
+      <a class="source" href="https://github.com/christian289-playground/dotnetwasm-moving" target="_blank" rel="noopener">GitHub ↗</a>
+    </div>
+  </header>
+  <main>
+    <div class="intro">
+      <div><h1>이삿짐 시뮬레이터</h1><p>가구를 돌리고 세워서 좁은 문과 복도를 통과하세요.</p></div>
+      <span id="status" role="status">불러오는 중…</span>
+    </div>
+    <div class="workspace">
+      <section class="stage" aria-label="이사 장면">
+        <canvas id="scene" tabindex="0" aria-label="가구를 끌어 옮기는 3차원 장면. 방향키로 이동, Q와 E로 회전, R과 F로 기울이기"></canvas>
+        <div id="gauge" class="gauge">
+          <span id="touch">가장 가까운 벽까지</span>
+          <p><output id="clearance">—</output> cm</p>
+          <div class="bar"></div>
+          <small id="dimension"></small>
+        </div>
+        <div class="views">
+          <button id="hulls" type="button" aria-pressed="false">충돌체</button>
+          <button id="walls" type="button" aria-pressed="false">벽 전체</button>
+          <button id="view" type="button">시점 복원</button>
+        </div>
+        <div class="report">
+          <div role="status" aria-live="polite"><strong id="verdict"></strong><span id="detail"></span></div>
+          <div id="timeline" hidden>
+            <button id="play" type="button">재생</button>
+            <input id="seek" type="range" min="0" max="1" step="any" value="0" aria-label="경로 재생 위치">
+            <span id="progress" class="mono">0%</span>
+          </div>
+        </div>
+      </section>
+      <aside class="controls panel" aria-label="이사 조건">
+        <section>
+          <div class="title"><h2>가구</h2><small>가로×세로×높이 cm</small></div>
+          <div id="furniture" class="cards"></div>
+        </section>
+        <section>
+          <h2>지나갈 곳</h2>
+          <div id="passages" class="segments">
+            <button type="button"><svg viewBox="0 0 24 24"><path d="M3 21h18M6 21V3h12v18M9 21V6h6v15"/></svg>방문</button>
+            <button type="button"><svg viewBox="0 0 24 24"><path d="M3 9h12v12M3 3h18v18"/></svg>ㄱ자 복도</button>
+            <button type="button"><svg viewBox="0 0 24 24"><path d="M3 21h4.500v-4.500H12V12h4.500V7.500H21V3"/></svg>계단</button>
+            <button type="button"><svg viewBox="0 0 24 24"><path d="M3 21h18M3 13h6V4M21 13h-6V4"/></svg>복도 옆방</button>
+          </div>
+          <label class="slider"><span id="width-label">복도 폭</span><output id="width-out"></output>
+            <input id="width" type="range" min="35" max="160" value="100"></label>
+          <div id="ladder" aria-hidden="true"></div>
+          <label class="slider"><span id="second-label">천장 높이</span><output id="second-out"></output>
+            <input id="second" type="range" min="205" max="270" value="240"></label>
+          <div class="pair">
+            <button id="narrow" type="button">좁혀서 막히기</button>
+            <button id="wide" type="button">넓혀서 통과하기</button>
+          </div>
+        </section>
+        <section>
+          <h2>경로</h2>
+          <label class="check"><input id="upright" type="checkbox" checked> 세우거나 눕혀도 됨</label>
+          <button id="plan" class="primary" type="button">통과 경로 찾기</button>
+          <button id="stop" type="button" hidden>멈추기</button>
+          <div class="minimum">
+            <span>최소 통과 폭</span><strong id="minimum">—</strong>
+            <button id="measure" type="button">재기</button>
+          </div>
+        </section>
+        <section>
+          <div class="title"><h2>자세</h2><button id="reset" class="quiet" type="button">처음 위치로</button></div>
+          <label class="slider"><span>회전</span><output id="yaw-out"></output><input id="yaw" type="range" min="-180" max="180" step="any"></label>
+          <label class="slider"><span>기울기</span><output id="tilt-out"></output><input id="tilt" type="range" min="0" max="90" step="any"></label>
+          <label class="slider"><span>바닥에서 든 높이</span><output id="lift-out"></output><input id="lift" type="range" min="0" max="80" step="any"></label>
+        </section>
+      </aside>
+    </div>
+    <div class="notes">
+      <section>
+        <h2>직접 옮기기</h2>
+        <p>가구를 끌면 이동하고 노란 고리의 손잡이를 끌면 회전합니다. 빈 곳을 끌면 시점이 돌아갑니다. 벽에 닿은 자리는 붉게 표시됩니다.</p>
+        <p class="keys"><kbd>↑</kbd> <kbd>↓</kbd> <kbd>←</kbd> <kbd>→</kbd> 이동 · <kbd>Q</kbd> <kbd>E</kbd> 회전 · <kbd>R</kbd> <kbd>F</kbd> 기울기 · <kbd>PgUp</kbd> <kbd>PgDn</kbd> 높이</p>
+      </section>
+      <section>
+        <h2>결과를 읽을 때</h2>
+        <p>가구는 화면의 모형 대신 SimReady에 들어 있는 볼록 충돌체 <b id="hull-count"></b>로 판정합니다. 모형 표면은 이 충돌체 밖으로 최대 <b id="overhang"></b> 나옵니다. 통로는 Sculta 입체를 나눈 상자 <b id="solids"></b>입니다.</p>
+        <p>이동과 회전은 구간 전체를 검사합니다. 경로는 위치 5 cm, 회전 15°, 기울기 30° 간격으로 찾으므로 아주 빠듯한 길은 놓칠 수 있습니다. 문짝, 손잡이, 사람이 설 자리는 계산하지 않습니다.</p>
+      </section>
+      <details>
+        <summary>이 통로의 Sculta 코드</summary>
+        <pre id="code"></pre>
+        <button id="save" type="button">통로 GLB 저장</button>
+      </details>
+    </div>
+  </main>
+  <footer class="credits">
+    <span id="runtime"></span>
+    <span>모델: <a href="https://huggingface.co/datasets/nvidia/simready-assets">NVIDIA SimReady</a> · <a href="https://huggingface.co/datasets/codepawl/simready-glb">codepawl GLB 변환본</a> · <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> · <a href="./credits.txt">모형 출처</a> · <a href="./licenses.txt">소프트웨어 라이선스</a></span>
+  </footer>
+</body>
+</html>
