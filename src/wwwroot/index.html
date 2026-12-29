@@ -16,7 +16,10 @@
   <header id="topbar">
     <div class="bar-content">
       <a class="brand" href="https://christian289-playground.github.io/dotnetwasm-toy/" aria-label="WASM Lab 홈"><img src="./icon.svg" width="32" height="32" alt="">WASM Lab</a>
-      <a class="source" href="https://github.com/christian289-playground/dotnetwasm-moving" target="_blank" rel="noopener">GitHub ↗</a>
+      <nav aria-label="관련 링크">
+        <a class="source" href="#dev-notes">개발 노트</a>
+        <a class="source" href="https://github.com/christian289-playground/dotnetwasm-moving" target="_blank" rel="noopener">GitHub ↗</a>
+      </nav>
     </div>
   </header>
   <main>
@@ -105,6 +108,70 @@
         <button id="save" type="button">통로 GLB 저장</button>
       </details>
     </div>
+    <article id="dev-notes" class="dev" aria-labelledby="dev-title">
+      <h2 id="dev-title">개발 노트</h2>
+      <section>
+        <h3>3D 렌더링은 Three.js가 합니다</h3>
+        <p><b>Three.js 0.188</b>의 <code>WebGLRenderer</code>가 WebGL 2로 장면을 그립니다. 가구를 끌면 C#이 벽에 부딪히지 않고 갈 수 있는 위치와 각도를 계산하고, Three.js가 그 자세로 가구를 그립니다. 무게나 중력은 계산하지 않습니다.</p>
+        <ul>
+          <li><b>재질과 빛</b> 가구는 GLB에 든 물리 기반 재질을 씁니다. 실내 환경광에 그림자를 만드는 주 조명과 푸른 보조 조명을 더하고 ACES 톤 매핑으로 마무리합니다.</li>
+          <li><b>잘린 벽</b> 복도 안을 볼 수 있도록 벽 위쪽은 반투명하게 그립니다. ‘벽 전체’를 켜서 비교해 보세요. 화면에서 보이는 높이만 달라지고 충돌 검사에는 항상 벽 전체를 씁니다.</li>
+          <li><b>붉은 접촉 자국</b> C#이 준 접촉 범위를 최대 12곳까지 셰이더에 넘겨, 벽과 가구에서 그 근처 표면만 붉게 칠합니다. 마룻널 무늬도 이미지 없이 셰이더로 그립니다.</li>
+          <li><b>탐색 칸</b> 바닥의 노랑·초록 칸은 인스턴싱으로 한꺼번에 그립니다. 노랑은 출발지 쪽, 초록은 도착지 쪽에서 살펴본 자리입니다.</li>
+          <li><b>필요할 때만 그리기</b> 자세, 시점, 결과가 바뀔 때만 한 프레임을 그립니다. 가만히 두면 렌더링도 멈춥니다.</li>
+        </ul>
+      </section>
+      <section>
+        <h3>기술별 역할</h3>
+        <div class="table"><table>
+          <thead><tr><th scope="col">기술</th><th scope="col">맡은 일</th><th scope="col">코드</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">.NET 11 WebAssembly</th><td>통로 설계, 충돌 판정, 경로 탐색. Blazor 없이 JSExport로 호출</td><td><a href="https://github.com/christian289-playground/dotnetwasm-moving/tree/master/src">src/</a></td></tr>
+            <tr><th scope="row">Sculta WASM</th><td>C#이 쓴 코드로 벽·문틀·계단 입체 생성, GLB 내보내기</td><td><a href="https://github.com/christian289-playground/dotnetwasm-moving/blob/master/src/Passage.cs">Passage.cs</a></td></tr>
+            <tr><th scope="row">Three.js</th><td>3D 렌더링, 시점 조작, 가구 집기</td><td><a href="https://github.com/christian289-playground/dotnetwasm-moving/blob/master/web/stage.js">stage.js</a></td></tr>
+            <tr><th scope="row">NVIDIA SimReady</th><td>실제 치수의 가구 모형과 볼록 충돌체</td><td><a href="https://github.com/christian289-playground/dotnetwasm-moving/blob/master/web/lab.js">lab.js</a></td></tr>
+          </tbody>
+        </table></div>
+      </section>
+      <section>
+        <h3>치수를 바꾸면 일어나는 일</h3>
+        <ol>
+          <li>C#이 폭과 높이로 Sculta 코드를 씁니다.</li>
+          <li>Sculta가 그 코드로 입체를 만들어 GLB로 돌려줍니다.</li>
+          <li>자바스크립트가 Three.js로 GLB를 읽고 바닥을 제외한 입체의 삼각형 좌표를 배열로 묶어 C#에 넘깁니다.</li>
+          <li>C#은 삼각형이 둘러싼 공간을 직육면체로 나눠 충돌 검사에 씁니다.</li>
+        </ol>
+        <p>이렇게 하면 문틀 두께를 바꿀 때 화면과 판정에 쓰는 치수를 따로 고칠 필요가 없습니다. 다만 지금의 분할 방식은 면이 좌표축에 나란한 통로만 다룰 수 있습니다.</p>
+      </section>
+      <section>
+        <h3>가구 모형과 충돌체를 나눈 이유</h3>
+        <p>탁자를 큰 상자 하나로 감싸면 다리 사이의 빈 공간까지 막힙니다. 그래서 GLB에 담긴 여러 개의 볼록한 입체로 나눠 검사합니다. ‘충돌체’를 켜면 실제로 검사하는 윤곽이 보입니다.</p>
+        <p>같은 각도로 가구를 옮길 때는 이미 돌려 둔 꼭짓점 좌표를 다시 씁니다. 경로를 찾으며 위치가 달라질 때마다 같은 회전 계산을 반복하지 않아도 됩니다. <a href="https://github.com/christian289-playground/dotnetwasm-moving/blob/master/src/Furniture.cs">Furniture.cs</a></p>
+      </section>
+      <section>
+        <h3>벽을 건너뛰지 않는 충돌 판정</h3>
+        <p>가구를 빠르게 끌면 시작과 끝에서만 검사해서는 중간의 얇은 벽을 놓칠 수 있습니다. 그래서 중간 자세를 기준으로 가구의 각 부분이 움직일 수 있는 최대 거리만큼 장애물을 키워 봅니다. 이때도 겹치지 않으면 구간 전체를 통과할 수 있습니다.</p>
+        <p>판정이 불확실하면 구간을 반씩 나눕니다. 중간에서 양 끝까지의 움직임을 2.5 mm 이하로 좁혀도 안전을 확인할 수 없으면 멈춥니다. 직접 끌 때와 경로를 찾을 때 모두 같은 검사를 거칩니다. <a href="https://github.com/christian289-playground/dotnetwasm-moving/blob/master/src/Scene.cs">Scene.cs</a></p>
+      </section>
+      <section>
+        <h3>통과 경로 찾기</h3>
+        <p>위치, 회전, 기울기, 계단에서 드는 높이를 격자로 나누고 출발지와 도착지 양쪽에서 A* 탐색을 넓혀 갑니다. 두 탐색이 만나면 길이 생깁니다. 한쪽에서 갈 수 있는 자세가 바닥나면 이 격자에서는 막힌 것입니다.</p>
+        <p>목적지까지 남은 거리에 가중치를 둬 가까운 후보를 먼저 살핍니다. 가장 짧은 길을 보장하지는 않습니다. 재생하기 전에는 불필요한 중간 자세를 덜어 내고 각 구간을 다시 검사합니다. <a href="https://github.com/christian289-playground/dotnetwasm-moving/blob/master/src/Planner.cs">Planner.cs</a></p>
+      </section>
+      <section>
+        <h3>최소 폭 재기</h3>
+        <p>폭을 바꿀 때마다 Sculta로 통로를 다시 만들어 출발 위치부터 경로를 찾습니다. 통과한 폭과 막힌 폭의 차이가 1 cm가 될 때까지 범위를 좁힙니다.</p>
+        <p>예를 들어 기본 설정의 ㄱ자 복도에서 탁자는 84 cm일 때 길을 찾았고 83 cm에서는 찾지 못했습니다. 1 cm는 폭을 비교한 간격입니다. 가구 위치는 5 cm, 회전은 15°, 기울기는 30° 간격으로 탐색하므로 실제 운반에 필요한 폭과는 다를 수 있습니다.</p>
+      </section>
+      <section>
+        <h3>정적 호스팅에 맞춘 선택</h3>
+        <p>GitHub Pages에서는 공유 메모리에 필요한 응답 헤더를 넣을 수 없어 .NET을 단일 스레드로 실행합니다. 탐색은 약 24 ms씩 끊어 계산해 그사이 화면을 갱신하고 멈추기 버튼도 받습니다. 서버가 없으며 모든 계산은 이 브라우저 안에서 끝납니다.</p>
+      </section>
+      <section>
+        <h3>빌드와 검사</h3>
+        <p><code>npm run build</code>가 .NET 게시와 esbuild 묶기를 함께 하고, <code>npm test</code>가 Chrome으로 실제 페이지를 조작합니다. 좁은 폭에서 막히는지, 재생하는 61개 시점에서 벽과 겹치지 않는지, 벽 너머로 끌어도 멈추는지를 확인합니다. GitHub Actions는 이 검사를 통과한 결과만 게시합니다.</p>
+      </section>
+    </article>
   </main>
   <footer class="credits">
     <span id="runtime"></span>

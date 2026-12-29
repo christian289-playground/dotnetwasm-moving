@@ -6,6 +6,7 @@ main { width: min(calc(100% - 48px), 1480px); padding: 22px 0 48px; }
 .bar-content, .credits { width: min(calc(100% - 48px), 1480px); }
 .bar-content, .brand, .source { display: flex; align-items: center; min-height: 60px; }
 #topbar { min-height: 60px; }
+#topbar nav { display: flex; gap: clamp(12px, 3vw, 28px); white-space: nowrap; }
 .intro { margin-bottom: 18px; }
 .intro p { margin-top: 3px; }
 
@@ -74,6 +75,24 @@ main { width: min(calc(100% - 48px), 1480px); padding: 22px 0 48px; }
 .notes summary { cursor: pointer; color: var(--text); }
 .notes pre { margin: 14px 0; padding: 16px; border-radius: 10px; background: var(--panel); font-size: 12.500px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 
+.dev { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 30px 48px; margin-top: 36px; padding-top: 28px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; line-height: 1.7; }
+.dev h2 { grid-column: 1 / -1; color: var(--text); font-size: 22px; }
+.dev h3 { color: var(--text); margin-bottom: 8px; }
+.dev section { min-width: 0; }
+.dev section:first-of-type { grid-row: span 2; }
+.dev p + p, .dev ol + p { margin-top: 10px; }
+.dev b { color: var(--text); font-weight: 600; }
+.dev li b { display: block; }
+.dev ul, .dev ol { margin: 0; padding-left: 20px; display: grid; gap: 8px; }
+.dev p + ul { margin-top: 14px; }
+.dev code { color: var(--text); font-size: .92em; }
+.dev a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.dev .table { overflow-x: auto; }
+.dev table { width: 100%; border-collapse: collapse; line-height: 1.5; }
+.dev th, .dev td { padding: 9px 12px 9px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.dev tbody th { color: var(--text); font-weight: 600; overflow-wrap: normal; }
+.dev td:last-child { padding-right: 0; white-space: nowrap; }
+
 @media (max-width: 1000px) {
   .workspace { grid-template-columns: minmax(0, 1fr); }
   .stage { position: relative; top: 0; height: min(66vh, 600px); }
@@ -84,7 +103,7 @@ main { width: min(calc(100% - 48px), 1480px); padding: 22px 0 48px; }
   main, .bar-content, .credits { width: calc(100% - 28px); }
   main { padding-top: 16px; }
   .bar-content { flex-wrap: nowrap; padding: 0; }
-  .controls, .notes { grid-template-columns: minmax(0, 1fr); }
+  .controls, .notes, .dev { grid-template-columns: minmax(0, 1fr); }
   .controls section:nth-child(2) { border-top: 1px solid var(--line); }
   .stage { height: 520px; }
   .gauge { left: 8px; top: 8px; padding: 8px 11px; }
