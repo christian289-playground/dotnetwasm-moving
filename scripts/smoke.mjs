@@ -19,6 +19,16 @@ await verify(async (page, checkPage) => {
     input.dispatchEvent(new Event('input'));
   }, value);
 
+  // 세우기 안내에서 경로를 찾아도 탁자를 눕히거나 출발 위치를 바꾸지 않는다.
+  const start = await state();
+  await page.click('#stand');
+  await page.click('#plan-here');
+  await settle('found');
+  await slide('#seek', 0);
+  const standing = await state();
+  assert.ok(Math.abs(standing[4] - 90) < .01 && standing[6] > 0, '세운 자세에서 출발하지 않음');
+  for (const i of [0, 2, 3, 5]) assert.equal(standing[i], start[i]);
+
   // 좁으면 막히고, 막힌 자리가 표시된다.
   await page.click('#narrow');
   await settle('blocked');

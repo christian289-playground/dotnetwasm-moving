@@ -43,6 +43,8 @@
         </div>
         <div class="report">
           <div role="status" aria-live="polite"><strong id="verdict"></strong><span id="detail"></span></div>
+          <button id="stand" class="primary" type="button" hidden>90° 세우기</button>
+          <button id="plan-here" class="primary" type="button" hidden>여기서 경로 찾기</button>
           <div id="timeline" hidden>
             <button id="play" type="button">재생</button>
             <input id="seek" type="range" min="0" max="1" step="any" value="0" aria-label="경로 재생 위치">
@@ -95,6 +97,7 @@
       <section>
         <h2>직접 옮기기</h2>
         <p>가구를 끌면 이동하고 노란 고리의 손잡이를 끌면 회전합니다. 빈 곳을 끌면 시점이 돌아갑니다. 벽에 닿은 자리는 붉게 표시됩니다.</p>
+        <p>ㄱ자 복도에서 탁자를 옮길 때는 ‘90° 세우기’로 긴 쪽을 위로 돌려 보세요. ‘기울기’ 슬라이더로 각도를 조절할 수도 있습니다. ‘세우거나 눕혀도 됨’은 자동으로 경로를 찾을 때만 적용됩니다.</p>
         <p class="keys"><kbd>↑</kbd> <kbd>↓</kbd> <kbd>←</kbd> <kbd>→</kbd> 이동 · <kbd>Q</kbd> <kbd>E</kbd> 회전 · <kbd>R</kbd> <kbd>F</kbd> 기울기 · <kbd>PgUp</kbd> <kbd>PgDn</kbd> 높이</p>
       </section>
       <section>

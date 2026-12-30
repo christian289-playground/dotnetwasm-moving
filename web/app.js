@@ -5,6 +5,7 @@ import { createStage } from './stage.js';
 const $ = selector => document.querySelector(selector);
 const cm = (metres, digits = 1) => (metres * 100).toFixed(digits);
 const FOUND = 2, STUCK = 4;
+const TABLE = 2, CORNER = 1;
 
 const furniture = [
   { file: 'warehouse_chair_office_amf_black_a01', name: '사무용 의자', tiltsX: true },
@@ -22,9 +23,10 @@ const passages = [
 const ui = {
   width: $('#width'), second: $('#second'), yaw: $('#yaw'), tilt: $('#tilt'), lift: $('#lift'),
   verdict: $('#verdict'), detail: $('#detail'), plan: $('#plan'), measure: $('#measure'), stop: $('#stop'),
+  stand: $('#stand'), planHere: $('#plan-here'),
   seek: $('#seek'), play: $('#play'), upright: $('#upright'), ladder: $('#ladder')
 };
-let Mover, stage, item = 2, kind = 1, state, code = '', bytes;
+let Mover, stage, item = TABLE, kind = CORNER, state, code = '', bytes;
 let job = 0, playing = 0, length = 0;
 let measured = null;
 
@@ -58,10 +60,13 @@ async function construct(width) {
 
 const pause = () => new Promise(resolve => setTimeout(resolve));
 
-function say(tone, title, detail = '') {
+function say(tone, title, detail = '', action) {
   document.body.dataset.result = tone;
   ui.verdict.textContent = title;
   ui.detail.textContent = detail;
+  ui.stand.hidden = action !== ui.stand;
+  ui.planHere.hidden = action !== ui.planHere;
+  if (action === ui.planHere) ui.planHere.textContent = ui.upright.checked ? '여기서 경로 찾기' : '기울기 허용 후 찾기';
 }
 
 function show(next) {
@@ -104,6 +109,7 @@ let building, stale = false, reframe = false;
 /** 슬라이더를 끄는 동안에는 마지막 치수만 만든다. */
 function rebuild(frame = false) {
   halt();
+  ui.stand.hidden = ui.planHere.hidden = true;
   stale = true;
   reframe ||= frame;
   return building ??= (async () => {
@@ -132,8 +138,37 @@ function rebuild(frame = false) {
 }
 const pairs = a => [a.slice(0, 3), a.slice(3, 6)];
 
+function tableCorner() {
+  return item === TABLE && kind === CORNER && ui.width.valueAsNumber >= furniture[item].size[1];
+}
+
 function idle() {
+  if (tableCorner()) {
+    const [length, depth, height] = furniture[item].size;
+    if (state[4] === 90) {
+      say('', '탁자를 세웠습니다', '직접 끌거나 경로를 찾아보세요.', ui.planHere);
+    } else {
+      say('', '탁자의 긴 쪽을 위로 세워 보세요', `필요한 바닥 공간 ${length}×${depth} → ${height}×${depth} cm`, ui.stand);
+    }
+    return;
+  }
   say('', '직접 옮기거나 경로를 찾아보세요', '가구를 끌면 움직이고, 노란 고리의 손잡이를 끌면 돕니다.');
+}
+
+function stand() {
+  halt();
+  const id = job, from = state[4], start = performance.now();
+  const duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : (90 - from) * 10;
+  say('working', '탁자를 세우는 중');
+  requestAnimationFrame(function step(now) {
+    if (id !== job) return;
+    const t = duration ? Math.min(1, Math.max(0, (now - start) / duration)) : 1;
+    move({ tilt: from + (90 - from) * t });
+    if (state[7]) {
+      say('blocked', '이 자리에서는 더 세울 수 없습니다', '벽에서 조금 떼거나 든 높이를 낮춰 보세요.', ui.stand);
+    } else if (t < 1) requestAnimationFrame(step);
+    else idle();
+  });
 }
 
 const conditions = () => [item, kind, ui.second.value, ui.upright.checked].join();
@@ -177,8 +212,9 @@ async function plan() {
   });
   if (status === null) return;
   busy(false);
+  const retry = tableCorner() && !ui.upright.checked ? ui.planHere : undefined;
   if (status === STUCK) {
-    say('blocked', '지금 자세에서는 움직일 틈이 없습니다', '처음 위치로 되돌리거나 벽에서 조금 떨어뜨려 주세요.');
+    say('blocked', '지금 자세에서는 움직일 틈이 없습니다', '처음 위치로 되돌리거나 벽에서 조금 떨어뜨려 주세요.', retry);
   } else if (status === FOUND) {
     const [clear, least, checks, moves] = Mover.VerifyPath();
     if (!clear) throw new Error('찾은 경로가 연속 충돌 검사를 통과하지 못했습니다.');
@@ -194,7 +230,8 @@ async function plan() {
     const nearest = Mover.ShowNearest();
     stage.ghost(nearest);
     stage.contacts(Mover.Contacts());
-    say('blocked', `${ui.width.value} cm에서는 길을 찾지 못했습니다`, `자세 ${Mover.Visited().toLocaleString()}개 확인 · 붉은 형상은 도착지에 가장 가까이 간 위치`);
+    const hint = retry ? '탁자를 세워서 다시 찾아보세요.' : `자세 ${Mover.Visited().toLocaleString()}개 확인`;
+    say('blocked', `${ui.width.value} cm에서는 길을 찾지 못했습니다`, `${hint} · 붉은 형상은 도착지에 가장 가까이 간 위치`, retry);
   }
 }
 
@@ -259,9 +296,11 @@ function preset(wide) {
 }
 
 function move({ x = state[0], z = state[2], yaw = state[3], tilt = state[4], lift = state[5] }) {
+  const wasStanding = state[4] === 90;
   const next = Mover.MoveTo(x, z, yaw, tilt, lift);
   show(next);
   stage.contacts(Mover.Contacts());
+  if (wasStanding !== (next[4] === 90) && !document.body.dataset.result) idle();
 }
 
 /** 손으로 움직이기 시작하면 지난 경로는 더 이상 맞지 않는다. */
@@ -359,6 +398,14 @@ function connect() {
   }
   const run = task => () => task().catch(error => { halt(); fail(error); });
   ui.plan.onclick = run(plan);
+  ui.stand.onclick = stand;
+  ui.planHere.onclick = run(() => {
+    if (!ui.upright.checked) {
+      ui.upright.checked = true;
+      ladder();
+    }
+    return plan();
+  });
   ui.measure.onclick = run(measure);
   ui.stop.onclick = () => { halt(); idle(); };
   $('#narrow').onclick = run(() => preset(false));
@@ -403,11 +450,9 @@ async function main() {
   furniture.forEach((f, i) => {
     const { points, counts } = models[i].userData.hulls;
     const [x, y, z, overhang] = Mover.AddFurniture(points, counts, f.tiltsX, surface(models[i]));
-    Object.assign(f, { overhang, hulls: counts.length, body: stage.furniture(models[i], [x, y, z], f.tiltsX) });
-    const size = [0, 2, 1].map(a => {
-      const values = points.filter((_, n) => n % 3 === a);
-      return cm(Math.max(...values) - Math.min(...values), 0);
-    });
+    const body = stage.furniture(models[i], [x, y, z], f.tiltsX);
+    const size = [body.size.x, body.size.z, body.size.y].map(m => Math.round(m * 100));
+    Object.assign(f, { overhang, hulls: counts.length, body, size });
     const button = document.createElement('button');
     button.type = 'button';
     const image = Object.assign(new Image(100, 80), { src: stage.portrait(f.body), alt: '' });

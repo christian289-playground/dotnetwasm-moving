@@ -238,6 +238,8 @@ export function createStage(canvas) {
     return copy;
   }
 
+  // 가구를 바꿔도 같은 구도에서 비교하도록 모든 가구의 크기와 세우는 중의 최대 높이를 모은다.
+  const framing = new THREE.Vector3();
   const stage = {
     on(events) { handlers = events; },
     draw,
@@ -261,8 +263,10 @@ export function createStage(canvas) {
         lines.add(new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 8), hullLines));
       }
       root.add(model, grab, lines);
-      const flat = Math.max(...points.map((p, i) => i % 3 === 1 ? 0 : Math.abs(p - center[i % 3])));
-      return { root, grab, lines, tiltsX, reach: flat };
+      const size = new THREE.Box3().setFromObject(grab).getSize(new THREE.Vector3());
+      framing.max(size);
+      framing.y = Math.max(framing.y, Math.hypot(size.y, tiltsX ? size.z : size.x));
+      return { root, grab, lines, tiltsX, size, reach: Math.max(size.x, size.z) / 2 };
     },
 
     /** 목록에 쓸 작은 사진. 화면과 같은 모형을 그린다. */
@@ -371,12 +375,19 @@ export function createStage(canvas) {
     ends(start, goal) {
       from.position.set(start[0], start[1] + .008, start[2]);
       to.position.set(goal[0], goal[1] + .008, goal[2]);
-      const wall = new THREE.Box3();
-      for (const mesh of house.children) if (mesh.userData.wall) wall.expandByObject(mesh);
       landmarks = [];
-      for (const [x, y, z] of [start, goal])
-        for (const [dx, dz] of [[-.85, 0], [.85, 0], [0, -.5], [0, .5]]) landmarks.push(new THREE.Vector3(x + dx, y, z + dz), new THREE.Vector3(x + dx * .7, y + .9, z + dz * .7));
-      if (kind === 1) landmarks.push(new THREE.Vector3(wall.max.x, 0, wall.max.z));
+      if (kind === 1) {
+        const wall = new THREE.Box3();
+        for (const mesh of house.children) if (mesh.userData.wall) wall.expandByObject(mesh);
+        landmarks.push(new THREE.Vector3(wall.max.x, 0, wall.max.z));
+        for (const [x, y, z] of [start, goal])
+          for (const dx of [-framing.x / 2, framing.x / 2])
+            for (const dz of [-framing.z / 2, framing.z / 2])
+              landmarks.push(new THREE.Vector3(x + dx, y, z + dz), new THREE.Vector3(x + dx, y + framing.y, z + dz));
+      } else {
+        for (const [x, y, z] of [start, goal])
+          for (const [dx, dz] of [[-.85, 0], [.85, 0], [0, -.5], [0, .5]]) landmarks.push(new THREE.Vector3(x + dx, y, z + dz), new THREE.Vector3(x + dx * .7, y + .9, z + dz * .7));
+      }
     },
 
     pose(state) {
