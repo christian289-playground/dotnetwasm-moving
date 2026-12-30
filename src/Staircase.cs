@@ -167,6 +167,9 @@ public sealed partial class Passage
             }
         }
 
+        public (double X, double Z) LoadingPoint(Box bounds) => shape == StairShape.Return
+            ? (Start.X, Math.Max(Start.Z, .04 - half - bounds.Z0)) : Start;
+
         // 계단코를 잇는 경사면. 두 평행 구간 사이의 분리벽 안에서만 두 높이를 보간한다.
         public double Ground(double x, double z)
         {

@@ -19,15 +19,25 @@ public static partial class Mover
         return [item.CenterX, item.CenterY, item.CenterZ, item.Overhang(surface)];
     }
 
-    /// <summary>기울이지 않거나 완전히 눕히거나, 몸 전체가 지나는 가장 얇은 방향의 폭.</summary>
+    /// <summary>기본 자세의 운반 외곽 치수와 화면에 그릴 포장·손 상자 좌표를 한 번에 보낸다.</summary>
     [JSExport]
-    public static double Thinnest(int item, bool allowTilt)
+    public static double[] Equip(int item, double padding, int grip, double space, double height)
+    {
+        List<Box> zones = [];
+        selected = furniture[item].Prepare(padding, grip, space, height, zones);
+        var b = selected.Orient(0, 0).Bounds;
+        return [b.X1 - b.X0, b.Z1 - b.Z0, b.Y1 - b.Y0, .. Flatten(zones)];
+    }
+
+    /// <summary>포장과 손 공간을 포함한 운반 외곽의 가장 얇은 방향.</summary>
+    [JSExport]
+    public static double Thinnest(bool allowTilt)
     {
         double thin = double.MaxValue;
         for (int tilt = 0; tilt <= (allowTilt ? 90 : 0); tilt += 30)
             for (int yaw = 0; yaw < 180; yaw += 3)
             {
-                var b = furniture[item].Orient(Radians(yaw), Radians(tilt)).Bounds;
+                var b = selected.Orient(Radians(yaw), Radians(tilt)).Bounds;
                 thin = Math.Min(thin, b.Z1 - b.Z0);
             }
         return thin;
@@ -44,12 +54,11 @@ public static partial class Mover
     [JSExport]
     public static void AddSolid(double[] triangles) => draft.AddSolid(triangles);
 
-    /// <summary>받은 입체로 장면을 바꾸고 가구를 출발지에 놓는다.</summary>
+    /// <summary>가구만 바꾸면 폭 측정 중인 초안 대신 화면의 통로를 그대로 사용한다.</summary>
     [JSExport]
-    public static double[] Apply(int item)
+    public static double[] Apply(bool newPassage)
     {
-        selected = furniture[item];
-        scene = new Scene(draft, selected);
+        scene = new Scene(newPassage ? draft : scene.Passage, selected);
         planner = null;
         return Reset();
     }
@@ -62,7 +71,8 @@ public static partial class Mover
     public static double[] Ends()
     {
         var p = scene.Passage;
-        return [p.Start.X, p.Ground(p.Start.X, p.Start.Z), p.Start.Z, p.Goal.X, p.Ground(p.Goal.X, p.Goal.Z), p.Goal.Z];
+        var start = StartPose(scene);
+        return [start.X, p.Ground(start.X, start.Z), start.Z, p.Goal.X, p.Ground(p.Goal.X, p.Goal.Z), p.Goal.Z];
     }
 
     [JSExport]
@@ -72,7 +82,11 @@ public static partial class Mover
         return State(false);
     }
 
-    static Pose StartPose(Scene s) => new(s.Passage.Start.X, s.Passage.Start.Z, 0, 0, .01);
+    static Pose StartPose(Scene s)
+    {
+        var start = s.Passage.LoadingPoint(s.Furniture.Orient(0, 0).Bounds);
+        return new(start.X, start.Z, 0, 0, .01);
+    }
 
     static double[] State(bool blocked) =>
         [pose.X, scene.Height(pose), pose.Z, Degrees(pose.Yaw), Degrees(pose.Tilt), pose.Lift, scene.Clearance(pose), blocked ? 1 : 0];
@@ -106,14 +120,14 @@ public static partial class Mover
     public static double[] Contacts() => marks;
 
     [JSExport]
-    public static void Plan(bool allowTilt) => planner = new Planner(scene, pose, allowTilt);
+    public static void Plan(bool allowTilt, double liftLimit) => planner = new Planner(scene, pose, allowTilt, liftLimit);
 
     /// <summary>화면의 장면은 그대로 두고 방금 만든 출입 조건을 출발 자세부터 시험한다.</summary>
     [JSExport]
-    public static void PlanDraft(int item, bool allowTilt)
+    public static void PlanDraft(bool allowTilt, double liftLimit)
     {
-        var trial = new Scene(draft, furniture[item]);
-        planner = new Planner(trial, StartPose(trial), allowTilt);
+        var trial = new Scene(draft, selected);
+        planner = new Planner(trial, StartPose(trial), allowTilt, liftLimit);
     }
 
     [JSExport]

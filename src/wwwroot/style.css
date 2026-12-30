@@ -21,6 +21,7 @@ main { width: min(calc(100% - 48px), 1480px); padding: 22px 0 48px; }
 .gauge .bar { width: 168px; height: 4px; margin: 7px 0 5px; border-radius: 4px; background: #ffffff1f; overflow: hidden; }
 .gauge .bar::before { content: ''; display: block; height: 100%; transform-origin: left; transform: scaleX(var(--fill, 1)); background: var(--good); }
 .gauge small { color: var(--muted); font-size: 13px; }
+#lift-gauge { color: var(--good); font-variant-numeric: tabular-nums; }
 .gauge.touching output, .gauge.touching #touch { color: var(--bad); }
 .gauge.touching .bar::before { background: var(--bad); }
 .views { position: absolute; right: 14px; top: 14px; display: flex; gap: 6px; }
@@ -35,6 +36,8 @@ main { width: min(calc(100% - 48px), 1480px); padding: 22px 0 48px; }
 .tilt-guide { color: #59d6ff; }
 .turn-guide { color: var(--accent); }
 #ring-guide .turn-guide::before { height: 7px; }
+.lift-guide { color: var(--good); }
+#ring-guide .lift-guide::before { content: '↕'; border: 0; width: 18px; font-size: 22px; line-height: 12px; text-align: center; }
 .report [role=status] { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; }
 #verdict { font-size: 17px; letter-spacing: -.035em; }
 #detail { color: var(--muted); font-size: 13.500px; font-variant-numeric: tabular-nums; }
@@ -60,6 +63,10 @@ main { width: min(calc(100% - 48px), 1480px); padding: 22px 0 48px; }
 .segments { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
 .options { display: grid; gap: 9px; }
 .options:empty { display: none; }
+#handling { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 8px; }
+#handling h3 { font-size: 15px; }
+.padding-key::before, .hand-key::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 6px; border-radius: 2px; background: #ba9bff; }
+.hand-key::before { background: #ff93c8; }
 .choice { display: grid; grid-template-columns: 1fr minmax(0, 64%); align-items: center; gap: 6px; font-size: 13.5px; }
 .choice select { width: 100%; padding: 6px 8px; font-size: 13.5px; min-height: 36px; }
 .specs { font-size: 13px; background: var(--bg); color: var(--muted); border-radius: 9px; padding: 9px 12px; font-variant-numeric: tabular-nums; }

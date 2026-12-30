@@ -1,6 +1,9 @@
 const choice = (id, label, choices) => ({ id, label, choices });
 const range = (id, label, min, max, value, unit = 'cm', when, step = 1) => ({ id, label, min, max, value, unit, when, step });
-const sill = () => range('sill', '문턱 높이', 0, 15, 0);
+const sill = depth => [
+  range('sill', '문지방(문턱) 높이', 0, 20, 3),
+  range('sill-depth', '문지방 앞뒤 폭', 4, 30, depth, 'cm', 'sill')
+];
 const doorHeight = { label: '문 높이', min: 185, max: 225, value: 210 };
 
 // 필드 순서는 Passage와 Staircase의 입력 순서다. 치수는 화면에서만 cm로 표시한다.
@@ -8,7 +11,7 @@ export const passages = [
   { name: '방문', width: '문 안쪽 폭', wide: .25, second: doorHeight, fields: [
     choice('hinge', '문짝', ['문짝 없음', '왼쪽 경첩', '오른쪽 경첩']),
     range('opening', '열린 각도', 30, 90, 80, '°', 'hinge'),
-    range('handle', '문손잡이 돌출', 0, 12, 6, 'cm', 'hinge'), sill()
+    range('handle', '문손잡이 돌출', 0, 12, 6, 'cm', 'hinge'), ...sill(16)
   ] },
   { name: 'ㄱ자 복도', width: '복도 폭', wide: .5, second: { label: '천장 높이', min: 205, max: 270, value: 240 }, fields: [
     range('hydrant', '소화전함 돌출', 0, 30, 0)
@@ -23,7 +26,7 @@ export const passages = [
     range('rail-inset', '한쪽 돌출 폭', 6, 16, 10, 'cm', 'rail-side'),
     range('headroom', '입구 보 아래 높이', 165, 270, 230)
   ] },
-  { name: '복도 옆방', width: '문 안쪽 폭', wide: .35, second: { label: '복도 폭', min: 80, max: 170, value: 120 }, fields: [sill()] },
+  { name: '복도 옆방', width: '문 안쪽 폭', wide: .35, second: { label: '복도 폭', min: 80, max: 170, value: 120 }, fields: sill(10) },
   { name: '승강기', width: '입구 폭', wide: .3, second: doorHeight, fields: [
     range('cab-width', '내부 폭', 90, 240, 150, 'cm', null, 5),
     range('cab-depth', '내부 깊이', 90, 250, 160, 'cm', null, 10),
@@ -93,8 +96,9 @@ export function updateFields(spec) {
     headline = `소화전함 앞에 남는 폭 ${w - number('hydrant')} cm`;
     note = '모퉁이 앞 오른쪽 벽 · 높이 140 cm';
   } else if (byId('sill') && number('sill')) {
-    headline = `문턱 높이 ${number('sill')} cm`;
-    note = '직접 옮길 때는 문턱보다 높게 들어 보세요.';
+    const height = number('sill'), door = byId('hinge') ? number('second') : 210;
+    headline = `문지방 위에서 문틀까지 ${door - height} cm`;
+    note = number('lift-limit') <= height ? '자동 들기 한도가 문턱보다 높지 않습니다.' : `초록 화살표로 ${height} cm보다 높게 들어 넘으세요.`;
   }
   summary.hidden = !headline;
   if (!headline) summary.replaceChildren();

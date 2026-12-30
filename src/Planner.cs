@@ -40,7 +40,25 @@ public sealed class Planner
     public Pose Nearest { get; private set; }
     double nearest = double.MaxValue;
 
-    public Planner(Scene scene, Pose from, bool allowTilt)
+    static double[] LiftLevels(Passage passage, double limit)
+    {
+        double low = Math.Min(limit, passage.Slope > 0 ? .02 : .01);
+        if (passage.Slope == 0 && passage.Threshold == 0 && !passage.HasProtrusion) return [low];
+        var levels = new SortedSet<double> { low };
+        if (passage.Threshold > 0)
+        {
+            levels.Add(Math.Min(limit, passage.Threshold + .005));
+            levels.Add(Math.Min(limit, passage.Threshold + .02));
+        }
+        if (passage.Slope > 0 || passage.HasProtrusion)
+        {
+            levels.Add(Math.Min(limit, .14));
+            levels.Add(limit);
+        }
+        return [.. levels];
+    }
+
+    public Planner(Scene scene, Pose from, bool allowTilt, double liftLimit)
     {
         (this.scene, origin, Nearest) = (scene, from, from);
         var passage = scene.Passage;
@@ -50,7 +68,7 @@ public sealed class Planner
         nx = (int)Math.Floor((passage.Region.Max(r => r.X1) - x0) / Cell + 1e-6) + 1;
         nz = (int)Math.Floor((passage.Region.Max(r => r.Z1) - z0) / Cell + 1e-6) + 1;
         tilts = allowTilt ? 4 : 1;
-        lifts = passage.Slope > 0 ? [.02, .14, .3] : passage.Threshold > 0 ? [.01, passage.Threshold + .02] : [.01];
+        lifts = LiftLevels(passage, liftLimit);
         size = nx * nz * Turns * tilts * lifts.Length;
         cost = new float[size];
         Array.Fill(cost, float.MaxValue);
@@ -68,10 +86,14 @@ public sealed class Planner
         {
             int ix = cx + (i & 1), iz = cz + (i >> 1 & 1), it = tilt + (i >> 3 & 1);
             if (ix < 0 || iz < 0 || ix >= nx || iz >= nz || it >= tilts) continue;
-            int node = Node(ix, iz, Mod(turn + (i >> 2 & 1)), it, 0);
-            var pose = Near(At(node), from.Yaw);
-            if (scene.Clear(from, pose))
-                Push(node, -1, (float)((Math.Abs(pose.X - from.X) + Math.Abs(pose.Z - from.Z)) / Cell), 0);
+            // 이미 문지방 위에 든 채로 재탐색할 때 바닥 높이로 강제 복귀하지 않는다.
+            for (int il = 0; il < lifts.Length; il++)
+            {
+                int node = Node(ix, iz, Mod(turn + (i >> 2 & 1)), it, il);
+                var pose = Near(At(node), from.Yaw);
+                if (scene.Clear(from, pose))
+                    Push(node, -1, (float)((Math.Abs(pose.X - from.X) + Math.Abs(pose.Z - from.Z) + Math.Abs(pose.Lift - from.Lift)) / Cell), 0);
+            }
         }
         if (open[0].Count == 0) { State = PlanState.Stuck; return; }
 
@@ -166,6 +188,9 @@ public sealed class Planner
         int turn = rest % Turns; rest /= Turns;
         int ix = rest / nz, iz = rest % nz;
         double move = 1 + .12 * it + .1 * il;
+        // 낮은 문틀에서는 5 mm 여유로도 통과를 시도하되, 여유 있게 들 수 있으면 그쪽을 먼저 찾는다.
+        double sill = scene.Passage.Threshold;
+        if (sill > 0 && lifts[^1] >= sill + .01 && lifts[il] >= sill && lifts[il] < sill + .01) move += 1;
         // 한 번의 검사로 여러 이웃 방향이 모두 비었다고 확인되면 변마다 다시 재지 않는다.
         bool roomy = scene.Roomy(p, Cell, Cell, 0, 0, 0);
         if (ix > 0) Try(Node(ix - 1, iz, turn, it, il), move);

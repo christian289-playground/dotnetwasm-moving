@@ -27,8 +27,15 @@ await verify(async (page, checkPage) => {
     return state();
   };
 
-  // 세로 고리를 끌어 중간 각도에 멈추고, 다시 눕혔다 세워도 가구는 제자리에 있다.
+  // 들기 손잡이는 평면 위치와 각도를 바꾸지 않으며 바닥 아래로 내려가지 않는다.
   const start = await state();
+  const up = await drag(await grab('lift'), 0, -45);
+  assert.ok(up[5] > .1 && Math.abs(up[1] - start[1] - (up[5] - start[5])) < .0001);
+  for (const i of [0, 2, 3, 4]) assert.equal(up[i], start[i]);
+  assert.equal((await drag(await grab('lift'), 0, 100))[5], 0);
+  await page.click('#reset');
+
+  // 세로 고리를 끌어 중간 각도에 멈추고, 다시 눕혔다 세워도 가구는 제자리에 있다.
   const leaning = await drag(await grab('tilt'), 0, -30);
   assert.ok(leaning[4] > 0 && leaning[4] < 90, '기울기를 연속으로 조절할 수 없음');
   // 손잡이가 아닌 고리 위쪽의 선을 집어도 기울일 수 있다.
@@ -182,6 +189,48 @@ await verify(async (page, checkPage) => {
     if (Math.abs(at[0]) < .18) lifted ||= at[5] >= .08;
   }
   assert.ok(lifted, '문턱을 들어 넘지 않음');
+
+  // 포장과 손 여유는 각각 실제 충돌체다. 같은 문에서 잡는 면만 바꿔도 통과 여부가 달라진다.
+  await choose('종이 상자', '방문');
+  await slide('#width', 55);
+  await plan('found');
+  await page.click('#reset');
+  const unpacked = await state();
+  await slide('#padding', 3);
+  assert.ok(Math.abs((await state())[1] - unpacked[1] - .03) < .0001, '아래쪽 포장재가 바닥에 파묻힘');
+  await plan('blocked');
+  await slide('#padding', 0);
+  await page.selectOption('#grip', '2');
+  await slide('#hand-space', 10);
+  await plan('blocked');
+  await page.selectOption('#grip', '1');
+  await plan('found');
+
+  // 포장한 상자와 잡은 손을 함께 들어야 문지방을 넘을 수 있다.
+  await slide('#width', 85);
+  await slide('#padding', 2);
+  await slide('#sill', 12);
+  await slide('#sill-depth', 26);
+  await page.waitForSelector('.stage[aria-busy=false]');
+  await page.focus('#scene');
+  await page.keyboard.down('ArrowRight');
+  try {
+    await page.waitForFunction(() => moving.state()[7] === 1);
+  } finally {
+    await page.keyboard.up('ArrowRight');
+  }
+  // 상자의 반 길이 35 + 포장재 2 + 문지방의 반 폭 13 cm.
+  assert.ok(Math.abs((await state())[0] + .50) < .005, '포장 외곽이 문지방 앞쪽 면에서 멈추지 않음');
+  await page.click('#reset');
+  await slide('#lift-limit', 8);
+  await plan('blocked');
+  await slide('#lift-limit', 25);
+  await plan('found');
+  await slide('#seek', Number(await page.getAttribute('#seek', 'max')) / 2);
+  const above = await state();
+  assert.ok(Math.abs(above[0]) < .24 && above[5] >= .13 && above[5] <= .25 && !above[7], '문지방을 여유 있게 넘지 못함');
+  await plan('found');
+  assert.ok((await finish())[0] > 1, '문지방 위에서 경로를 다시 찾지 못함');
 
   await page.click('summary');
   const [download] = await Promise.all([page.waitForEvent('download'), page.click('#save')]);

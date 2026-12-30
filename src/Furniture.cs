@@ -37,6 +37,54 @@ public sealed class Furniture
         }
     }
 
+    // 포장 상자와 손 공간은 원래 가구의 좌표계를 유지한다. 자세 캐시는 운반 조건별로 분리한다.
+    Furniture(Furniture source, bool packed, List<Box> zones)
+    {
+        tiltsAroundX = source.tiltsAroundX;
+        (CenterX, CenterY, CenterZ) = (source.CenterX, source.CenterY, source.CenterZ);
+        int count = packed ? 0 : source.hulls.Length;
+        hulls = new Hull[count + zones.Count];
+        if (!packed)
+        {
+            source.hulls.CopyTo(hulls, 0);
+            Radius = source.Radius;
+        }
+        foreach (var b in zones)
+        {
+            Vec[] corners = [
+                new(b.X0, b.Y0, b.Z0), new(b.X0, b.Y0, b.Z1), new(b.X0, b.Y1, b.Z0), new(b.X0, b.Y1, b.Z1),
+                new(b.X1, b.Y0, b.Z0), new(b.X1, b.Y0, b.Z1), new(b.X1, b.Y1, b.Z0), new(b.X1, b.Y1, b.Z1)
+            ];
+            hulls[count++] = new Hull(corners);
+            foreach (var corner in corners) Radius = Math.Max(Radius, corner.Length);
+        }
+    }
+
+    /// <summary>포장재는 여섯 면에, 작업자는 선택한 면마다 두 손에 필요한 공간을 확보한다.</summary>
+    internal Furniture Prepare(double padding, int grip, double space, double height, List<Box> zones)
+    {
+        if (padding == 0 && grip == 0) return this;
+        var bounds = Orient(0, 0).Bounds.Grow(padding, padding, padding);
+        if (padding > 0) zones.Add(bounds);
+        double y = bounds.Y0 + height * (bounds.Y1 - bounds.Y0);
+        // 한 손은 폭 12 cm, 높이 14 cm. 각 면의 1/4, 3/4 지점에서 가구와 함께 회전한다.
+        for (int side = -1; side <= 1; side += 2)
+            for (int hand = -1; hand <= 1; hand += 2)
+            {
+                if ((grip & 1) != 0)
+                {
+                    double x = side < 0 ? bounds.X0 - space : bounds.X1, z = hand * bounds.Z1 / 2;
+                    zones.Add(new(x, x + space, y - .07, y + .07, z - .06, z + .06));
+                }
+                if ((grip & 2) != 0)
+                {
+                    double z = side < 0 ? bounds.Z0 - space : bounds.Z1, x = hand * bounds.X1 / 2;
+                    zones.Add(new(x - .06, x + .06, y - .07, y + .07, z, z + space));
+                }
+            }
+        return new Furniture(this, padding > 0, zones);
+    }
+
     public Oriented Orient(double yaw, double tilt)
     {
         var key = ((int)Math.Round(yaw * 1e6), (int)Math.Round(tilt * 1e6));

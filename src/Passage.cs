@@ -8,7 +8,8 @@ public enum PassageKind { Door, Corner, Stairs, SideDoor, Elevator }
 /// </summary>
 public sealed partial class Passage
 {
-    const double Wall = 0.1, Trim = 0.05, Below = -0.01;
+    const double Wall = 0.1, Trim = 0.05, Below = -0.01, CornerLeg = 2.4;
+    const string Sill = "mat(\"sill\", color=(0.91,0.48,0.13), roughness=0.55)";
     const string Metal = "mat(\"metal\", color=(0.53, 0.62, 0.71), metallic=0.52, roughness=0.35)";
     readonly double width;
     readonly Staircase? stairs;
@@ -24,6 +25,7 @@ public sealed partial class Passage
     public List<Box> Solids { get; } = [];
     internal List<InclinedBox> Inclined { get; } = [];
     public double Threshold { get; }
+    internal bool HasProtrusion { get; }
     public double Slope => stairs?.Slope ?? 0;
 
     public Passage(PassageKind kind, double width, double second, double[] options)
@@ -40,7 +42,9 @@ public sealed partial class Passage
                     $"walls = {B(-.08, .08, 0, Math.Max(2.4, second + .2), -2.1, 2.1)} | cut({B(-1, 1, Below, second + .01, -half - .01, half + .01)}) | {Plaster}",
                     Frame("x", 0, -.08, .08, second));
                 Threshold = options[3];
-                if (Threshold > 0) Code += $"\nsill = {B(-.08, .08, 0, Threshold, -half, half)} | {Metal}";
+                double sillHalf = options[4] / 2;
+                if (Threshold > 0) Code += $"\nsill = {B(-sillHalf, sillHalf, 0, Threshold, -half, half)} | {Sill}";
+                HasProtrusion = hinged && options[2] > 0;
                 if (hinged)
                 {
                     // 경첩 위치를 원점으로 두고 문짝과 손잡이를 같은 각도로 돌린다.
@@ -49,22 +53,23 @@ public sealed partial class Passage
                     string swing = $" | rot(0,0,{N(side * options[1])}) | move(0.11,{N(side * (half - .02))},0)";
                     string Leaf(double x0, double x1, double y0, double y1, double z0, double z1) =>
                         B(x0, x1, y0, y1, side > 0 ? z0 : -z1, side > 0 ? z1 : -z0) + swing;
-                    Code += $"\nleaf = {Leaf(-.02, .02, .005, second - .01, 0, span)} | {Oak}";
+                    Code += $"\nleaf = {Leaf(-.02, .02, Threshold + .005, second - .01, 0, span)} | {Oak}";
                     if (knob > 0) Code += $"\nhandle = {Leaf(-.02 - knob, -.02, .93, .99, span - .17, span - .04)} | {Metal}";
                 }
                 Region = [Flat(-1.7, across + .2, -1.3, 1.3)];
                 (Start, Goal, Anchor) = ((-1.5, 0), (across, 0), (0, 0));
                 break;
             case PassageKind.Corner:
-                const double leg = 2.4;
+                const double leg = CornerLeg;
+                HasProtrusion = options[0] > 0;
                 double outer = w + Wall;
                 Code = Join(
-                    $"floor = {B(-4.5, outer, -.12, 0, -.6, w + .6)} | add({B(-.6, w + .6, -.12, 0, -4.5, w)}) | {Oak}",
+                    $"floor = {B(-4.8, outer, -.12, 0, -.6, w + .6)} | add({B(-.6, w + .6, -.12, 0, -4.5, w)}) | {Oak}",
                     $"walls = {B(-leg, outer, 0, second, -leg, outer)} | cut({B(-3, w, Below, 4, 0, w)}) | cut({B(0, w, Below, 4, -3, .5 * w)}) | cut({B(-3, -Wall, Below, 4, -3, -Wall)}) | {Plaster}",
                     $"ceiling = {B(-leg, outer, second, second + .1, -leg, outer)} | cut({B(-3, -Wall, 0, 4, -3, -Wall)}) | {Plaster}");
                 if (options[0] > 0)
                     Code += $"\nhydrant = {B(-1.15, -.55, 0, 1.4, w - options[0], w)} | mat(\"red\", color=(0.72,0.21,0.17))";
-                Region = [Flat(-3.55, w, 0, w), Flat(0, w, -3.55, w)];
+                Region = [Flat(-3.65, w, 0, w), Flat(0, w, -3.55, w)];
                 (Start, Goal, Anchor) = ((-3.4, half), (half, -3.4), (half, half));
                 break;
             case PassageKind.Stairs:
@@ -82,7 +87,8 @@ public sealed partial class Passage
                     $"walls_left = {B(.1, rear, 0, 2.4, -cabin - Wall, -cabin)} | {Metal}",
                     $"walls_right = {B(.1, rear, 0, 2.4, cabin, cabin + Wall)} | {Metal}",
                     $"ceiling = {B(.1, rear, 2.4, 2.5, -cabin, cabin)} | {Plaster}");
-                if (options[2] > 0) Code += $"\nrail = {B(rear - options[2], rear, .86, .92, -cabin, cabin)} | {Metal}";
+                HasProtrusion = options[2] > 0;
+                if (HasProtrusion) Code += $"\nrail = {B(rear - options[2], rear, .86, .92, -cabin, cabin)} | {Metal}";
                 Region = [Flat(-1.8, .1, -1.2, 1.2), Flat(.1, rear, -cabin, cabin)];
                 (Start, Goal, Anchor) = ((-1.55, 0), (.1 + options[1] / 2, 0), (0, 0));
                 break;
@@ -94,7 +100,7 @@ public sealed partial class Passage
                     Frame("z", 0, -Wall, 0, lintel),
                     $"ceiling = {B(-1.6, 1.8, ceiling, ceiling + .1, -Wall, second + Wall)} | {Plaster}");
                 Threshold = options[0];
-                if (Threshold > 0) Code += $"\nsill = {B(-half, half, 0, Threshold, -Wall, 0)} | {Metal}";
+                if (Threshold > 0) Code += $"\nsill = {B(-half, half, 0, Threshold, (-Wall - options[1]) / 2, (-Wall + options[1]) / 2)} | {Sill}";
                 Region = [Flat(-3.1, 1.2, 0, second), Flat(-.7, .7, -2.3, second / 2)];
                 (Start, Goal, Anchor) = ((-2.95, second / 2), (0, -2.05), (0, second / 2));
                 break;
@@ -135,6 +141,14 @@ public sealed partial class Passage
 
     public double Distance(double x, double z, (double X, double Z) target) =>
         Math.Abs(x - target.X) + Math.Abs(z - target.Z) + (stairs?.Detour(x, z, target.X, target.Z) ?? 0);
+
+    // 포장이나 손이 입구 벽·되돌림 계단 분리벽에 겹치지 않는 준비 위치.
+    internal (double X, double Z) LoadingPoint(Box bounds)
+    {
+        if (Kind == PassageKind.Corner) return (Math.Min(Start.X, -CornerLeg - bounds.X1 - .04), Start.Z);
+        if (stairs is not null) return stairs.LoadingPoint(bounds);
+        return Start;
+    }
 
     public bool Inside(double x, double z)
     {

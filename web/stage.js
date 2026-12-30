@@ -90,7 +90,13 @@ export function createStage(canvas) {
   const grabber = new THREE.MeshBasicMaterial({ visible: false });
   const onion = new THREE.MeshBasicMaterial({ color: AMBER, transparent: true, opacity: .085, depthWrite: false });
   const lost = new THREE.MeshBasicMaterial({ color: RED, transparent: true, opacity: .17, depthWrite: false });
-  let current, kind = 0, full = false, showHulls = false, landmarks = [], turned = false;
+  const zones = new THREE.Group(), contours = new THREE.Group();
+  body.add(zones, contours);
+  const wrap = finish(new THREE.MeshStandardMaterial({ color: 0xba9bff, transparent: true, opacity: .24, depthWrite: false }));
+  const hands = finish(new THREE.MeshStandardMaterial({ color: 0xff78b3, transparent: true, opacity: .78, depthWrite: false }));
+  const wrapEdges = new THREE.LineBasicMaterial({ color: 0xd1baff, toneMapped: false });
+  const handEdges = new THREE.LineBasicMaterial({ color: 0xffacce, toneMapped: false });
+  let current, packed = false, reach = 1, kind = 0, full = false, showHulls = false, landmarks = [], turned = false;
 
   const rings = new THREE.Group();
   scene.add(rings);
@@ -123,7 +129,17 @@ export function createStage(canvas) {
   // 하늘색 고리의 오른쪽 사분원에 0°(아래)부터 90°(위)까지의 범위를 표시한다.
   const arc = new THREE.TorusGeometry(1, .024, 8, 32, Math.PI / 2).rotateZ(-Math.PI / 4);
   tilt.loop.add(overlay(arc, SKY, 1, 9));
-  const knobs = [turn.knob, tilt.knob], tracks = [turn.target, tilt.target];
+  // 손잡이의 실제 판정 폭은 화살표보다 넉넉하게 잡고 카메라 배율에 맞춰 유지한다.
+  const hoist = new THREE.Mesh(new THREE.BoxGeometry(32, 52, 2), grabber);
+  const arrow = new THREE.ShapeGeometry(new THREE.Shape([
+    [0, 20], [8, 10], [2.5, 10], [2.5, -10], [8, -10], [0, -20],
+    [-8, -10], [-2.5, -10], [-2.5, 10], [-8, 10]
+  ].map(([x, y]) => new THREE.Vector2(x, y))));
+  const outline = overlay(arrow, 0x111218, .95, 11);
+  outline.scale.set(1.45, 1.18, 1);
+  hoist.add(outline, overlay(arrow, MINT, 1, 12));
+  tilt.loop.add(hoist);
+  const knobs = [turn.knob, tilt.knob, hoist], tracks = [turn.target, tilt.target];
   const eyeSpace = new THREE.Vector3();
   let tiltPixels;
 
@@ -134,7 +150,7 @@ export function createStage(canvas) {
     rings.visible = depth > camera.near;
     if (!rings.visible) return;
     const pixel = 2 * depth * renderer.getPixelRatio() / (canvas.height * camera.projectionMatrix.elements[5]);
-    const flat = Math.max(current.reach + .16, 24 * pixel);
+    const flat = Math.max(reach + .16, 24 * pixel);
     const outer = flat + Math.max(.14, 14 * pixel);
     turn.loop.scale.setScalar(flat);
     // 시점을 돌려도 세우는 고리가 옆으로 눌려 사라지지 않게 한다.
@@ -143,6 +159,10 @@ export function createStage(canvas) {
     turn.knob.scale.setScalar(14 * pixel / flat);
     tilt.knob.scale.setScalar(14 * pixel / outer);
     tiltPixels = Math.SQRT2 * outer / pixel;
+    const right = (1 - eyeSpace.x * camera.projectionMatrix.elements[0] / depth) * canvas.width / (2 * renderer.getPixelRatio());
+    const side = right < outer / pixel + 45 && eyeSpace.x > 0 ? -1 : 1;
+    hoist.scale.setScalar(pixel / outer);
+    hoist.position.x = side * (1 + 25 * pixel / outer);
   }
 
   const pins = new THREE.InstancedMesh(new THREE.SphereGeometry(.028, 16, 12),
@@ -190,20 +210,21 @@ export function createStage(canvas) {
     if (rings.visible) {
       const picked = ray.intersectObjects(knobs, false)[0] ?? ray.intersectObjects(tracks, false)[0];
       if (picked) {
+        if (picked.object === hoist) return { mode: 'lift' };
         const vertical = picked.object === tilt.knob || picked.object === tilt.target;
         return { mode: vertical ? 'tilt' : 'turn', y: body.position.y };
       }
     }
-    const found = ray.intersectObjects(current.grab.children)[0];
+    const found = ray.intersectObjects(zones.children, false)[0] ?? ray.intersectObjects(current.grab.children)[0];
     return found && { mode: 'move', y: found.point.y };
   }
   canvas.addEventListener('pointerdown', event => {
     if (drag || event.button || !event.isPrimary) return;
     const found = pick(event);
     if (!found) return;
-    if (found.mode === 'tilt') {
-      // 세울 때 가구 중심도 올라가므로 처음 잡은 화면 높이를 기준으로 끈다.
-      drag = { id: event.pointerId, mode: 'tilt', lastY: event.clientY, degreesPerPixel: 90 / tiltPixels };
+    if (found.mode === 'tilt' || found.mode === 'lift') {
+      // 카메라가 어느 방향이든 위로 끌면 올라간다. 들기는 화면 2 px당 1 cm다.
+      drag = { id: event.pointerId, mode: found.mode, lastY: event.clientY, scale: found.mode === 'tilt' ? 90 / tiltPixels : .005 };
     } else {
       level.constant = -found.y;
       if (!ray.ray.intersectPlane(level, hit)) return;
@@ -212,22 +233,22 @@ export function createStage(canvas) {
     }
     controls.enabled = false;
     canvas.setPointerCapture(event.pointerId);
-    canvas.style.cursor = drag.mode === 'tilt' ? 'ns-resize' : 'grabbing';
+    canvas.style.cursor = drag.scale ? 'ns-resize' : 'grabbing';
     handlers.grab?.();
   });
   canvas.addEventListener('pointermove', event => {
     if (!drag) {
       if (event.pointerType === 'mouse' && !event.buttons) {
         const mode = pick(event)?.mode;
-        canvas.style.cursor = mode === 'tilt' ? 'ns-resize' : mode ? 'grab' : '';
+        canvas.style.cursor = mode === 'tilt' || mode === 'lift' ? 'ns-resize' : mode ? 'grab' : '';
       }
       return;
     }
     if (event.pointerId !== drag.id) return;
-    if (drag.mode === 'tilt') {
-      const delta = (drag.lastY - event.clientY) * drag.degreesPerPixel;
+    if (drag.scale) {
+      const delta = (drag.lastY - event.clientY) * drag.scale;
       drag.lastY = event.clientY;
-      if (delta) handlers.tilt?.(delta);
+      if (delta) handlers[drag.mode](delta);
       return;
     }
     aim(event);
@@ -294,11 +315,15 @@ export function createStage(canvas) {
 
   function silhouette(material) {
     const copy = new THREE.Group();
-    for (const mesh of current.grab.children) {
-      const shape = new THREE.Mesh(mesh.geometry, material);
-      shape.userData.shared = true;
-      copy.add(shape);
+    function include(group) {
+      for (const mesh of group.children) {
+        const shape = new THREE.Mesh(mesh.geometry, material);
+        shape.userData.shared = true;
+        copy.add(shape);
+      }
     }
+    if (!packed) include(current.grab);
+    include(zones);
     return copy;
   }
 
@@ -330,7 +355,7 @@ export function createStage(canvas) {
       const size = new THREE.Box3().setFromObject(grab).getSize(new THREE.Vector3());
       framing.max(size);
       framing.y = Math.max(framing.y, Math.hypot(size.y, tiltsX ? size.z : size.x));
-      return { root, grab, lines, tiltsX, size, reach: Math.max(size.x, size.y, size.z) / 2 };
+      return { root, grab, lines, tiltsX, size };
     },
 
     /** 목록에 쓸 작은 사진. 화면과 같은 모형을 그린다. */
@@ -362,6 +387,23 @@ export function createStage(canvas) {
       current = item;
       item.lines.visible = showHulls;
       body.add(item.root);
+    },
+
+    /** C#의 충돌 상자를 그대로 사용한다. 앞 세 값은 손 여유를 포함한 외곽 치수다. */
+    handling(data, enclosed) {
+      dispose(zones);
+      dispose(contours);
+      packed = enclosed;
+      reach = Math.max(data[0], data[1], data[2]) / 2;
+      for (let i = 3; i < data.length; i += 6) {
+        const x = data[i], y = data[i + 2], z = data[i + 4];
+        const w = data[i + 1] - x, h = data[i + 3] - y, d = data[i + 5] - z;
+        const geometry = new THREE.BoxGeometry(w, h, d).translate(x + w / 2, y + h / 2, z + d / 2);
+        const film = enclosed && i === 3;
+        zones.add(new THREE.Mesh(geometry, film ? wrap : hands));
+        contours.add(new THREE.LineSegments(new THREE.EdgesGeometry(geometry), film ? wrapEdges : handEdges));
+      }
+      draw();
     },
 
     /** Sculta가 만든 집을 단면으로 자른 아래쪽과 비쳐 보이는 위쪽으로 그린다. */
@@ -561,7 +603,7 @@ export function createStage(canvas) {
 
     /** 자동 검사에서 가구와 고리를 실제로 집을 화면 좌표. */
     screen(which) {
-      const target = which === 'tilt' ? tilt.knob : which === 'knob' ? turn.knob : body;
+      const target = which === 'lift' ? hoist : which === 'tilt' ? tilt.knob : which === 'knob' ? turn.knob : body;
       const p = target.getWorldPosition(new THREE.Vector3()).project(camera), r = canvas.getBoundingClientRect();
       return [r.left + (p.x + 1) / 2 * r.width, r.top + (1 - p.y) / 2 * r.height];
     }
