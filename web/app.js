@@ -1,11 +1,12 @@
 import { Vector3 } from 'three';
 import { boot, fail, generate, model, part, ready } from './lab.js';
 import { createStage } from './stage.js';
+import { passages, showFields, updateFields, parameters } from './passages.js';
 
 const $ = selector => document.querySelector(selector);
 const cm = (metres, digits = 1) => (metres * 100).toFixed(digits);
-const FOUND = 2, STUCK = 4;
-const TABLE = 2, CORNER = 1;
+const FOUND = 2, STUCK = 4, NO_CABIN_POSE = 5;
+const TABLE = 2, CORNER = 1, STAIRS = 2, ELEVATOR = 4;
 
 const furniture = [
   { file: 'warehouse_chair_office_amf_black_a01', name: '사무용 의자', tiltsX: true },
@@ -13,13 +14,6 @@ const furniture = [
   { file: 'table_metal_stainless_a03', name: '스테인리스 탁자', tiltsX: false },
   { file: 'box_cardboard_a01', name: '종이 상자', tiltsX: false }
 ];
-const passages = [
-  { name: '방문', width: '문 안쪽 폭', wide: .25, second: { label: '문 높이', min: 185, max: 225, value: 210 } },
-  { name: 'ㄱ자 복도', width: '복도 폭', wide: .5, second: { label: '천장 높이', min: 205, max: 270, value: 240 } },
-  { name: '계단', width: '계단 폭', wide: .4, second: { label: '한 단 높이', min: 14, max: 21, value: 17 } },
-  { name: '복도 옆방', width: '문 안쪽 폭', wide: .35, second: { label: '복도 폭', min: 80, max: 170, value: 120 } }
-];
-
 const ui = {
   width: $('#width'), second: $('#second'), yaw: $('#yaw'), tilt: $('#tilt'), lift: $('#lift'),
   verdict: $('#verdict'), detail: $('#detail'), plan: $('#plan'), measure: $('#measure'), stop: $('#stop'),
@@ -27,7 +21,7 @@ const ui = {
   seek: $('#seek'), play: $('#play'), upright: $('#upright'), ladder: $('#ladder')
 };
 let Mover, stage, item = TABLE, kind = CORNER, state, code = '', bytes;
-let job = 0, playing = 0, length = 0;
+let job = 0, playing = 0, length = 0, tightAt = 0;
 let measured = null;
 
 function triangles(mesh) {
@@ -48,20 +42,24 @@ function surface(root) {
 }
 
 /** C#이 쓴 코드로 Sculta가 입체를 만들고, 그 삼각형을 다시 C#의 충돌 판정에 넘긴다. */
-async function construct(width) {
-  const source = Mover.Design(kind, width, ui.second.value / 100);
+async function construct(width, id) {
+  const options = parameters(passages[kind]);
+  const source = Mover.Design(kind, width, ui.second.value / 100, options);
   const house = await part(source);
+  // 치수 변경으로 폐기된 측정용 입체가 새 통로의 충돌체에 섞이지 않게 한다.
+  if (id !== job) return null;
   house.updateMatrixWorld(true);
   house.traverse(node => {
     if (node.isMesh && !/floor/.test(node.name + node.parent.name)) Mover.AddSolid(triangles(node));
   });
-  return { house, source };
+  return { house, source, options };
 }
 
 const pause = () => new Promise(resolve => setTimeout(resolve));
 
-function say(tone = '', title = '', detail = '') {
+function say(tone = '', title = '', detail = '', caution = false) {
   document.body.dataset.result = tone;
+  ui.verdict.classList.toggle('caution', caution);
   ui.guide.hidden = !!tone;
   ui.verdict.parentElement.hidden = !tone;
   ui.verdict.textContent = title;
@@ -79,10 +77,10 @@ function show(next) {
   ui.turnAngle.textContent = $('#yaw-out').textContent = `${Math.round(turn)}°`;
   ui.tiltAngle.textContent = $('#tilt-out').textContent = `${Math.round(tilt)}°`;
   $('#lift-out').textContent = `${Math.round(lift * 100)} cm`;
-  $('#clearance').textContent = clearance >= 1 ? '100+' : cm(clearance);
+  $('#clearance').textContent = clearance >= 1 ? '100+' : !blocked && clearance < .001 ? '<0.1' : cm(clearance);
   $('#gauge').style.setProperty('--fill', Math.min(1, clearance / .3));
   $('#gauge').classList.toggle('touching', !!blocked);
-  $('#touch').textContent = blocked ? '벽에 닿았습니다' : '가장 가까운 벽까지';
+  $('#touch').textContent = blocked ? '장애물에 닿았습니다' : '가장 가까운 장애물까지';
 }
 
 /** 진행 중인 탐색과 재생을 멈추고 지난 결과를 지운다. */
@@ -92,6 +90,7 @@ function halt(keepPath = false) {
   ui.play.textContent = '재생';
   busy(false);
   if (keepPath) return;
+  if (length) $('#touch').textContent = '가장 가까운 장애물까지';
   length = 0;
   $('#timeline').hidden = true;
   stage.clear();
@@ -108,30 +107,38 @@ let building, stale = false, reframe = false;
 /** 슬라이더를 끄는 동안에는 마지막 치수만 만든다. */
 function rebuild(frame = false) {
   halt();
+  say();
+  updateFields(passages[kind]);
+  ladder();
+  $('#save').disabled = true;
+  $('.stage').setAttribute('aria-busy', 'true');
   stale = true;
   reframe ||= frame;
   return building ??= (async () => {
     try {
       while (stale) {
         stale = false;
-        const spec = passages[kind], built = await construct(ui.width.value / 100);
-        const slope = kind === 2 ? ui.second.value / 27 : 0;
+        const spec = passages[kind], built = await construct(ui.width.value / 100, job);
+        if (!built) { stale = true; continue; }
         code = built.source;
         bytes = null;
         $('#code').textContent = code;
-        stage.house(built.house, kind, slope, kind === 2 ? 7 * ui.second.value / 100 : 0);
+        stage.house(built.house, kind, kind === STAIRS ? built.options[0] : 0);
         const next = Mover.Apply(item), [start, goal] = pairs(Mover.Ends());
         stage.ends(start, goal);
         show(next);
-        $('#solids').textContent = `${Mover.Boxes().length / 6}개`;
+        $('#solids').textContent = `${Mover.SolidCount()}개`;
         $('#width-out').textContent = `${ui.width.value} cm`;
         $('#second-out').textContent = `${ui.second.value} cm`;
         $('#dimension').textContent = `${spec.name} · ${spec.width} ${ui.width.value} cm`;
         if (reframe) stage.frame();
         reframe = false;
-        say();
       }
-    } finally { building = null; }
+      $('#save').disabled = false;
+    } finally {
+      $('.stage').setAttribute('aria-busy', 'false');
+      building = null;
+    }
   })();
 }
 const pairs = a => [a.slice(0, 3), a.slice(3, 6)];
@@ -140,7 +147,7 @@ function tableCorner() {
   return item === TABLE && kind === CORNER && ui.width.valueAsNumber >= furniture[item].size[1];
 }
 
-const conditions = () => [item, kind, ui.second.value, ui.upright.checked].join();
+const conditions = () => [item, kind, ui.second.value, ui.upright.checked, ...parameters(passages[kind])].join();
 
 /** 현재 조건에서 이미 확인한 폭만 눈금으로 보여 준다. */
 function ladder() {
@@ -174,6 +181,7 @@ async function plan() {
   busy(true);
   say('working', '경로를 찾는 중', '출발지와 도착지 양쪽에서 갈 수 있는 자세를 넓히고 있습니다.');
   await pause();
+  if (id !== job) return;
   Mover.Plan(ui.upright.checked);
   const status = await search(id, () => {
     stage.reached(Mover.Reached());
@@ -183,8 +191,11 @@ async function plan() {
   busy(false);
   if (status === STUCK) {
     say('blocked', '지금 자세에서는 움직일 틈이 없습니다', '처음 위치로 되돌리거나 벽에서 조금 떨어뜨려 주세요.');
+  } else if (status === NO_CABIN_POSE) {
+    say('blocked', '승강기 안에서 문을 닫을 자세를 찾지 못했습니다', '내부 폭·깊이와 뒷벽 손잡이 돌출량을 확인하세요.');
   } else if (status === FOUND) {
-    const [clear, least, checks, moves] = Mover.VerifyPath();
+    const [clear, least, checks, moves, position] = Mover.VerifyPath();
+    tightAt = position;
     if (!clear) throw new Error('찾은 경로가 연속 충돌 검사를 통과하지 못했습니다.');
     const rows = Mover.Path();
     length = rows.at(-6);
@@ -192,13 +203,17 @@ async function plan() {
     ui.seek.value = 0;
     stage.path(rows);
     $('#timeline').hidden = false;
-    say('found', `${ui.width.value} cm에서 통과할 수 있습니다`, `동작 ${moves}개 · 가장 좁은 순간 여유 ${cm(least)} cm · 연속 검사 ${checks.toLocaleString()}회`);
+    const result = kind === ELEVATOR ? '승강기 안에 싣고 문을 닫을 수 있습니다' : `${ui.width.value} cm에서 통과할 수 있습니다`;
+    const gap = least < .001 ? '1 mm 미만' : least < .01 ? `${(least * 1000).toFixed(1)} mm` : `${cm(least)} cm`;
+    say('found', least < .01 ? '경로 발견 · 여유 1 cm 미만 주의' : result,
+      `동작 ${moves}개 · 최소 여유 ${gap} · 연속 검사 ${checks.toLocaleString()}회`, least < .01);
     play();
   } else {
     const nearest = Mover.ShowNearest();
     stage.ghost(nearest);
     stage.contacts(Mover.Contacts());
-    const hint = tableCorner() && !ui.upright.checked ? '하늘색 고리를 위로 끌어 탁자를 세워 보세요' : `자세 ${Mover.Visited().toLocaleString()}개 확인`;
+    const hint = kind === ELEVATOR ? '입구뿐 아니라 내부 폭과 깊이도 확인하세요'
+      : tableCorner() && !ui.upright.checked ? '하늘색 고리를 위로 끌어 탁자를 세워 보세요' : `자세 ${Mover.Visited().toLocaleString()}개 확인`;
     say('blocked', `${ui.width.value} cm에서는 길을 찾지 못했습니다`, `${hint} · 붉은 형상은 도착지에 가장 가까이 간 위치`);
   }
 }
@@ -216,8 +231,7 @@ async function measure() {
   const clamp = v => Math.min(most, Math.max(least, v));
   async function passes(width) {
     say('working', '최소 폭을 재는 중', `${probes.length + 1}번째 · 폭 ${width} cm 시험`);
-    await construct(width / 100);
-    if (id !== job) return null;
+    if (!await construct(width / 100, id)) return null;
     Mover.PlanDraft(item, tilt);
     const status = await search(id);
     if (status === null) return null;
@@ -258,7 +272,9 @@ async function measure() {
 function preset(wide) {
   const known = measured?.key === conditions() && measured.minimum;
   const thin = Mover.Thinnest(item, ui.upright.checked);
-  const width = wide ? (known ? known + .12 : thin + passages[kind].wide) : (known ? known - .04 : thin - .13);
+  const allowance = kind === STAIRS ? Number($('#rail-inset').value) / 100 * [0, 1, 1, 2][$('#rail-side').value]
+    : kind === CORNER ? $('#hydrant').value / 100 : 0;
+  const width = wide ? (known ? known + .12 : thin + passages[kind].wide + allowance) : (known ? known - .04 : thin - .13);
   ui.width.value = Math.round(width * 100);
   return rebuild().then(plan);
 }
@@ -331,12 +347,12 @@ function keyboard() {
 function choosePassage(next) {
   kind = next;
   const { width, second } = passages[kind];
+  showFields(passages[kind]);
   $('#width-label').textContent = width;
   $('#second-label').textContent = second.label;
   Object.assign(ui.second, { min: second.min, max: second.max });
   ui.second.value = second.value;
   document.querySelectorAll('#passages button').forEach((b, i) => b.setAttribute('aria-pressed', i === kind));
-  ladder();
 }
 
 function chooseFurniture(next) {
@@ -347,13 +363,19 @@ function chooseFurniture(next) {
   document.querySelectorAll('#furniture button').forEach((b, i) => b.setAttribute('aria-pressed', i === item));
   $('#overhang').textContent = `${(furniture[item].overhang * 1000).toFixed(1)} mm`;
   $('#hull-count').textContent = `${furniture[item].hulls}개`;
-  ladder();
 }
 
 function connect() {
-  document.querySelectorAll('#passages button').forEach((b, i) => b.onclick = () => { choosePassage(i); rebuild(true); });
-  document.querySelectorAll('#furniture button').forEach((b, i) => b.onclick = () => { chooseFurniture(i); rebuild(); });
-  for (const input of [ui.width, ui.second]) input.oninput = () => { ladder(); rebuild(); };
+  document.querySelectorAll('#passages button').forEach((b, i) => b.onclick = () => { choosePassage(i); rebuild(true).catch(fail); });
+  document.querySelectorAll('#furniture button').forEach((b, i) => b.onclick = () => { chooseFurniture(i); rebuild().catch(fail); });
+  const changeDimensions = () => rebuild(kind === STAIRS || kind === ELEVATOR || kind === 0).catch(fail);
+  for (const input of [ui.width, ui.second, $('#layout-options'), $('#site-options')]) input.oninput = changeDimensions;
+  $('#defaults').onclick = () => {
+    choosePassage(kind);
+    ui.width.max = 160;
+    ui.width.value = 100;
+    rebuild(true).catch(fail);
+  };
   ui.upright.onchange = () => { halt(); ladder(); say(); };
   for (const [input, name, scale] of [[ui.yaw, 'yaw', 1], [ui.tilt, 'tilt', 1], [ui.lift, 'lift', .01]]) {
     input.oninput = () => {
@@ -364,16 +386,30 @@ function connect() {
     };
   }
   const run = task => () => task().catch(error => { halt(); fail(error); });
-  ui.plan.onclick = run(plan);
-  ui.measure.onclick = run(measure);
+  const showStage = task => run(() => {
+    if (matchMedia('(max-width: 1000px)').matches) $('.stage').scrollIntoView({ block: 'nearest' });
+    return task();
+  });
+  ui.plan.onclick = showStage(plan);
+  ui.measure.onclick = showStage(measure);
   ui.stop.onclick = () => { halt(); say(); };
-  $('#narrow').onclick = run(() => preset(false));
-  $('#wide').onclick = run(() => preset(true));
+  $('#narrow').onclick = showStage(() => preset(false));
+  $('#wide').onclick = showStage(() => preset(true));
   $('#reset').onclick = () => { halt(); show(Mover.Reset()); say(); };
   ui.play.onclick = () => {
     if (playing) { playing = 0; ui.play.textContent = '재생'; } else play();
   };
-  ui.seek.oninput = () => { playing = 0; ui.play.textContent = '재생'; follow(+ui.seek.value); };
+  function pauseAt(distance) {
+    playing = 0;
+    ui.play.textContent = '재생';
+    follow(distance);
+  }
+  ui.seek.oninput = () => { pauseAt(+ui.seek.value); stage.contacts([]); };
+  $('#pinch').onclick = () => {
+    pauseAt(tightAt);
+    stage.contacts(Mover.TightSpots());
+    $('#touch').textContent = '경로에서 가장 좁은 곳';
+  };
   $('#view').onclick = () => stage.frame();
   $('#hulls').onclick = event => stage.hulls(toggle(event.currentTarget));
   $('#walls').onclick = event => { stage.walls(toggle(event.currentTarget)); rebuild(); };

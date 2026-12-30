@@ -35,9 +35,9 @@ public static partial class Mover
 
     /// <summary>새 출입 조건의 Sculta 코드. 생성한 입체는 AddSolid로 돌려받는다.</summary>
     [JSExport]
-    public static string Design(int kind, double width, double second)
+    public static string Design(int kind, double width, double second, double[] options)
     {
-        draft = new Passage((PassageKind)kind, width, second);
+        draft = new Passage((PassageKind)kind, width, second, options);
         return draft.Code;
     }
 
@@ -55,14 +55,14 @@ public static partial class Mover
     }
 
     [JSExport]
-    public static double[] Boxes() => Flatten(scene.Passage.Solids);
+    public static int SolidCount() => scene.Passage.Solids.Count + scene.Passage.Inclined.Count;
 
     /// <summary>출발지와 도착지의 바닥 좌표.</summary>
     [JSExport]
     public static double[] Ends()
     {
         var p = scene.Passage;
-        return [p.Start.X, p.Ground(p.Start.X), p.Start.Z, p.Goal.X, p.Ground(p.Goal.X), p.Goal.Z];
+        return [p.Start.X, p.Ground(p.Start.X, p.Start.Z), p.Start.Z, p.Goal.X, p.Ground(p.Goal.X, p.Goal.Z), p.Goal.Z];
     }
 
     [JSExport]
@@ -167,21 +167,32 @@ public static partial class Mover
         return State(false);
     }
 
-    /// <summary>다듬은 경로를 처음부터 끝까지 다시 연속 검사한다. [통과 여부, 최소 여유, 검사 횟수, 동작 수]</summary>
+    /// <summary>현재 자세에서 가장 가까운 장애물 쪽의 가구 표면을 표시한다.</summary>
+    [JSExport]
+    public static double[] TightSpots() => Flatten(scene.Contacts(pose, scene.Clearance(pose) + .002));
+
+    /// <summary>다듬은 경로의 [통과 여부, 최소 여유 표본, 검사 횟수, 동작 수, 해당 재생 위치].</summary>
     [JSExport]
     public static double[] VerifyPath()
     {
         var path = planner!.Path;
         long before = scene.Checks;
         bool clear = true;
-        double least = double.MaxValue;
+        double least = double.MaxValue, travelled = 0, tightAt = 0;
         for (int i = 1; i < path.Count; i++)
         {
             clear &= scene.Clear(path[i - 1], path[i]);
-            int parts = Math.Max(1, (int)(planner.Length(path[i - 1], path[i]) / .04));
-            for (int k = 0; k <= parts; k++) least = Math.Min(least, scene.Clearance(Pose.Lerp(path[i - 1], path[i], (double)k / parts)));
+            double length = planner.Length(path[i - 1], path[i]);
+            int parts = Math.Max(1, (int)Math.Ceiling(length / .04));
+            for (int k = i == 1 ? 0 : 1; k <= parts; k++)
+            {
+                double t = (double)k / parts;
+                double gap = scene.Clearance(Pose.Lerp(path[i - 1], path[i], t));
+                if (gap < least) (least, tightAt) = (gap, travelled + length * t);
+            }
+            travelled += length;
         }
-        return [clear ? 1 : 0, least, scene.Checks - before, path.Count - 1];
+        return [clear ? 1 : 0, least, scene.Checks - before, path.Count - 1, tightAt];
     }
 
     /// <summary>막힌 탐색에서 목적지에 가장 가까이 간 자세와 닿은 곳을 보여 준다.</summary>

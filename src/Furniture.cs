@@ -150,6 +150,15 @@ public sealed class Oriented
     public OrientedHull[] Hulls { get; }
     public readonly Box Bounds;
     public double FlatRadius { get; }
+    Dictionary<Axes, OrientedHull[]>? projections;
+
+    internal OrientedHull[] Project(Axes axes)
+    {
+        projections ??= [];
+        if (!projections.TryGetValue(axes, out var result))
+            projections[axes] = result = Array.ConvertAll(Hulls, hull => hull.Project(axes));
+        return result;
+    }
 
     public Oriented(Hull[] hulls, double yaw, double tilt, bool aroundX)
     {
@@ -183,6 +192,8 @@ public sealed class OrientedHull(Vec[] verts, List<int[]> faces)
 
     public Vec[] Verts => verts;
     public readonly Box Bounds = Box.Around(verts);
+
+    internal OrientedHull Project(Axes axes) => new(Array.ConvertAll(verts, axes.Project), faces);
 
     /// <summary>box는 가구 중심 기준 좌표다. 맞닿기만 한 경우는 겹침이 아니다.</summary>
     public bool Hits(in Box box)

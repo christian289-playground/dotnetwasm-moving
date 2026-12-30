@@ -16,7 +16,7 @@ await verify(async (page, checkPage) => {
   };
   const slide = (id, value) => page.locator(id).evaluate((input, value) => {
     input.value = value;
-    input.dispatchEvent(new Event('input'));
+    input.dispatchEvent(new Event('input', { bubbles: true }));
   }, value);
 
   const drag = async ([x, y], dx, dy) => {
@@ -78,7 +78,7 @@ await verify(async (page, checkPage) => {
   await page.mouse.move(x, y);
   await page.mouse.down();
   await page.mouse.move(x + 260, y - 160);
-  assert.match(await page.textContent('#touch'), /벽에 닿았습니다/);
+  assert.match(await page.textContent('#touch'), /장애물에 닿았습니다/);
   await page.mouse.up();
   const stopped = await state();
   assert.ok(stopped[2] > 0, '벽을 뚫고 지나감');
@@ -108,6 +108,80 @@ await verify(async (page, checkPage) => {
     await page.click('#wide');
     await settle('found');
   }
+
+  const plan = async result => {
+    await page.click('#plan');
+    await settle(result);
+  };
+  const finish = async () => {
+    await slide('#seek', Number(await page.getAttribute('#seek', 'max')));
+    return state();
+  };
+
+  // 두 번째 계단의 진행 방향과 최종 층고를 실제 재생 위치로 확인한다.
+  await choose('종이 상자', '계단');
+  await slide('#width', 120);
+  await slide('#steps', 5);
+  await slide('#second', 16);
+  await page.selectOption('#rail-side', '3');
+  for (const layout of ['1', '2', '3']) {
+    await page.selectOption('#stair-shape', layout);
+    await plan('found');
+    await page.click('#pinch');
+    const pinch = await state();
+    const end = await finish();
+    assert.ok(pinch[6] <= end[6] && !pinch[7], '좁은 곳을 가리키는 자세가 부정확함');
+    assert.ok(Math.abs(end[1] - 1.875) < .03 && end[6] > 0, `계단 ${layout}: 위층에 도달하지 않음`);
+    assert.ok(layout === '1' ? end[0] > 4 : layout === '2' ? end[2] < -2 : end[0] < -1 && end[2] < -1);
+  }
+
+  // 같은 폭에서도 양쪽 손잡이의 돌출부에 막힐 수 있다.
+  await page.selectOption('#stair-shape', '0');
+  await page.uncheck('#upright');
+  await slide('#width', 65);
+  await slide('#rail-inset', 16);
+  await slide('#rail-height', 70);
+  await plan('blocked');
+  await page.selectOption('#rail-side', '0');
+  await plan('found');
+  await page.selectOption('#rail-side', '1');
+  await page.click('#measure');
+  await settle('found');
+  const withRail = Number((await page.textContent('#minimum')).match(/\d+/)[0]);
+  await page.selectOption('#rail-side', '2');
+  assert.equal(await page.locator('#ladder i').count(), 0, '다른 손잡이 조건의 측정값이 남음');
+  await page.selectOption('#rail-side', '0');
+  await page.click('#measure');
+  await settle('found');
+  assert.ok(Number((await page.textContent('#minimum')).match(/\d+/)[0]) < withRail, '손잡이가 최소 폭에 반영되지 않음');
+
+  // 입구를 통과해도 문이 닫히지 않는 깊이면 승강기 탑승이 아니다.
+  await choose('스테인리스 탁자', '승강기');
+  await slide('#width', 110);
+  await slide('#cab-width', 130);
+  await slide('#cab-depth', 130);
+  await plan('blocked');
+  await slide('#cab-depth', 210);
+  await plan('found');
+  assert.ok((await finish())[0] > 1, '탁자가 승강기 문밖에 남음');
+
+  // 문턱은 들어 넘고, 반쯤 열린 여닫이문은 통과하지 못한다.
+  await choose('종이 상자', '방문');
+  await slide('#width', 75);
+  await slide('#sill', 8);
+  await page.selectOption('#hinge', '1');
+  await slide('#opening', 35);
+  await plan('blocked');
+  await slide('#opening', 90);
+  await plan('found');
+  const total = Number(await page.getAttribute('#seek', 'max'));
+  let lifted = false;
+  for (let i = 0; i <= 20; i++) {
+    await slide('#seek', total * i / 20);
+    const at = await state();
+    if (Math.abs(at[0]) < .18) lifted ||= at[5] >= .08;
+  }
+  assert.ok(lifted, '문턱을 들어 넘지 않음');
 
   await page.click('summary');
   const [download] = await Promise.all([page.waitForEvent('download'), page.click('#save')]);

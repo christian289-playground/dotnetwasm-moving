@@ -1,6 +1,6 @@
 using System.Diagnostics;
 
-public enum PlanState { Searching, Smoothing, Found, Blocked, Stuck }
+public enum PlanState { Searching, Smoothing, Found, Blocked, Stuck, NoCabinPose }
 
 /// <summary>
 /// 위치 5 cm, 회전 15°, 기울기 30° 격자를 출발지와 목적지 양쪽에서 동시에 넓히는 최단 경로 탐색.
@@ -50,7 +50,7 @@ public sealed class Planner
         nx = (int)Math.Floor((passage.Region.Max(r => r.X1) - x0) / Cell + 1e-6) + 1;
         nz = (int)Math.Floor((passage.Region.Max(r => r.Z1) - z0) / Cell + 1e-6) + 1;
         tilts = allowTilt ? 4 : 1;
-        lifts = passage.Slope == 0 ? [.01] : [.02, .14, .3];
+        lifts = passage.Slope > 0 ? [.02, .14, .3] : passage.Threshold > 0 ? [.01, passage.Threshold + .02] : [.01];
         size = nx * nz * Turns * tilts * lifts.Length;
         cost = new float[size];
         Array.Fill(cost, float.MaxValue);
@@ -76,12 +76,18 @@ public sealed class Planner
         if (open[0].Count == 0) { State = PlanState.Stuck; return; }
 
         int gx = (int)Math.Round((passage.Goal.X - x0) / Cell), gz = (int)Math.Round((passage.Goal.Z - z0) / Cell);
-        for (int it = 0; it < tilts && open[1].Count == 0; it++)
+        bool elevator = passage.Kind == PassageKind.Elevator;
+        for (int it = 0; it < tilts && (elevator || open[1].Count == 0); it++)
             for (int t = 0; t < Turns; t++)
             {
                 int node = Node(gx, gz, t, it, 0);
-                if (Valid(node) && side[node] == 0) Push(node, -1, 0, 1);
+                if (!Valid(node) || side[node] != 0) continue;
+                // 중심이 승강기 안에 있어도 뒤쪽 끝이 문에 걸리면 문을 닫을 수 없다.
+                var p = At(node);
+                if (elevator && p.X + scene.Orient(p).Bounds.X0 < .1) continue;
+                Push(node, -1, 0, 1);
             }
+        if (elevator && open[1].Count == 0) State = PlanState.NoCabinPose;
     }
 
     /// <summary>한 번이라도 살펴본 칸의 [X, 바닥 높이, Z, 출발지 쪽 수, 목적지 쪽 수].</summary>
@@ -92,7 +98,8 @@ public sealed class Planner
         {
             if (reach[i * 2] + reach[i * 2 + 1] == 0) continue;
             double x = x0 + i / nz * Cell;
-            cells.AddRange([x, scene.Passage.Ground(x), z0 + i % nz * Cell, reach[i * 2], reach[i * 2 + 1]]);
+            double z = z0 + i % nz * Cell;
+            cells.AddRange([x, scene.Passage.Ground(x, z), z, reach[i * 2], reach[i * 2 + 1]]);
         }
         return [.. cells];
     }
@@ -126,7 +133,7 @@ public sealed class Planner
         if (side[node] == 0) { Visited++; reach[node / (Turns * tilts * lifts.Length) * 2 + s]++; }
         (cost[node], parent[node], side[node]) = (g, from, (byte)(s + 1));
         var p = At(node);
-        double left = Math.Abs(p.X - targets[s].X) + Math.Abs(p.Z - targets[s].Z);
+        double left = scene.Passage.Distance(p.X, p.Z, targets[s]);
         if (s == 0 && left < nearest) (nearest, Nearest) = (left, p);
         open[s].Enqueue(node, g + (float)(left / Cell * Eager));
     }
@@ -151,7 +158,7 @@ public sealed class Planner
         var p = At(node);
         float g = cost[node];
         // 더 짧은 길이 뒤늦게 발견된 이전 대기 항목은 건너뛴다.
-        double left = Math.Abs(p.X - targets[s].X) + Math.Abs(p.Z - targets[s].Z);
+        double left = scene.Passage.Distance(p.X, p.Z, targets[s]);
         if (key > g + (float)(left / Cell * Eager) + .001f) return;
 
         int rest = node, il = rest % lifts.Length; rest /= lifts.Length;

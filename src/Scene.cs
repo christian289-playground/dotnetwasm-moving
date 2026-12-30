@@ -12,6 +12,7 @@ public sealed class Scene(Passage passage, Furniture furniture)
     public const double Tolerance = .0025;
 
     readonly Box[] solids = [.. passage.Solids];
+    readonly InclinedBox[] inclined = [.. passage.Inclined];
 
     public Passage Passage => passage;
     public Furniture Furniture => furniture;
@@ -27,7 +28,7 @@ public sealed class Scene(Passage passage, Furniture furniture)
         if (passage.Slope == 0) return p.Lift - body.Bounds.Y0;
         double y = double.MinValue;
         foreach (var hull in body.Hulls)
-            foreach (var v in hull.Verts) y = Math.Max(y, passage.Ground(p.X + v.X) - v.Y);
+            foreach (var v in hull.Verts) y = Math.Max(y, passage.Ground(p.X + v.X, p.Z + v.Z) - v.Y);
         return y + p.Lift;
     }
 
@@ -47,6 +48,13 @@ public sealed class Scene(Passage passage, Furniture furniture)
             foreach (var hull in body.Hulls)
                 if (hull.Hits(box)) return true;
         }
+        foreach (var obstacle in inclined)
+        {
+            if (!obstacle.Bounds.Overlaps(new Box(x0, x1, y0, y1, z0, z1))) continue;
+            var box = obstacle.Relative(new Vec(x, y, z), gx, gy, gz);
+            foreach (var hull in body.Project(obstacle.Axes))
+                if (hull.Hits(box)) return true;
+        }
         return false;
     }
 
@@ -57,7 +65,9 @@ public sealed class Scene(Passage passage, Furniture furniture)
         double lean = tilt * furniture.Radius;
         double turn = lean + yaw * (tilt == 0 ? body.FlatRadius : furniture.Radius);
         double gx = dx + turn, gz = dz + turn;
-        return !Hits(p, body, gx, 2 * lean + passage.Slope * (gx + turn) + lift, gz);
+        var b = body.Bounds;
+        double climb = passage.HeightChange(p.X + b.X0, p.Z + b.Z0, p.Z + b.Z1, gx, gz);
+        return !Hits(p, body, gx, 2 * lean + climb + lift, gz);
     }
 
     /// <summary>
@@ -77,7 +87,7 @@ public sealed class Scene(Passage passage, Furniture furniture)
         double dx = Math.Abs(b.X - a.X) / 2, dz = Math.Abs(b.Z - a.Z) / 2;
         double yaw = Math.Abs(b.Yaw - a.Yaw) / 2, tilt = Math.Abs(b.Tilt - a.Tilt) / 2, lift = Math.Abs(b.Lift - a.Lift) / 2;
         if (Roomy(m, dx, dz, yaw, tilt, lift)) return true;
-        bool exact = yaw + tilt + lift + passage.Slope == 0 && (dx == 0 || dz == 0);
+        bool exact = inclined.Length == 0 && yaw + tilt + lift + passage.Slope == 0 && (dx == 0 || dz == 0);
         if (exact || dx + dz + lift + (yaw + tilt) * furniture.Radius <= Tolerance || Hits(m)) return false;
         return ClearSpan(a, m) && ClearSpan(m, b);
     }
@@ -124,6 +134,17 @@ public sealed class Scene(Passage passage, Furniture furniture)
             {
                 if (!hull.Hits(box)) continue;
                 var points = hull.Clip(box);
+                if (points.Count > 0) found.Add(Box.Around(points).Shift(p.X, y, p.Z));
+            }
+        }
+        foreach (var obstacle in inclined)
+        {
+            var box = obstacle.Relative(new Vec(p.X, y, p.Z), reach, reach, reach);
+            foreach (var hull in body.Project(obstacle.Axes))
+            {
+                if (!hull.Hits(box)) continue;
+                var points = hull.Clip(box);
+                for (int i = 0; i < points.Count; i++) points[i] = obstacle.Axes.World(points[i]);
                 if (points.Count > 0) found.Add(Box.Around(points).Shift(p.X, y, p.Z));
             }
         }

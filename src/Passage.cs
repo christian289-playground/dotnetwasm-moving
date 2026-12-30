@@ -1,19 +1,17 @@
 using System.Globalization;
 
-public enum PassageKind { Door, Corner, Stairs, SideDoor }
+public enum PassageKind { Door, Corner, Stairs, SideDoor, Elevator }
 
 /// <summary>
 /// 출입 조건. 치수로 Sculta 코드를 만들고, 그 코드로 생성된 입체를 되받아 충돌 상자로 나눈다.
 /// 좌표는 미터, Y가 위쪽이다.
 /// </summary>
-public sealed class Passage
+public sealed partial class Passage
 {
     const double Wall = 0.1, Trim = 0.05, Below = -0.01;
-    const double Run = 0.27, Headroom = 2.3;
-    const int Steps = 7;
-
-    readonly double width, second;
-    readonly double rise;
+    const string Metal = "mat(\"metal\", color=(0.53, 0.62, 0.71), metallic=0.52, roughness=0.35)";
+    readonly double width;
+    readonly Staircase? stairs;
 
     public PassageKind Kind { get; }
     public string Code { get; }
@@ -24,21 +22,38 @@ public sealed class Passage
     /// <summary>탐색 격자가 통로 중심선을 지나도록 맞추는 기준점.</summary>
     public (double X, double Z) Anchor { get; }
     public List<Box> Solids { get; } = [];
-    public double Slope => rise / Run;
+    internal List<InclinedBox> Inclined { get; } = [];
+    public double Threshold { get; }
+    public double Slope => stairs?.Slope ?? 0;
 
-    public Passage(PassageKind kind, double width, double second)
+    public Passage(PassageKind kind, double width, double second, double[] options)
     {
-        (Kind, this.width, this.second) = (kind, width, second);
+        (Kind, this.width) = (kind, width);
         double w = width, half = width / 2;
         switch (kind)
         {
             case PassageKind.Door:
+                bool hinged = options[0] != 0;
+                double across = hinged ? 2.85 : 1.5;
                 Code = Join(
-                    $"floor = {B(-2.9, 2.9, -.12, 0, -2.1, 2.1)} | {Oak}",
+                    $"floor = {B(-2.9, across + 1.4, -.12, 0, -2.1, 2.1)} | {Oak}",
                     $"walls = {B(-.08, .08, 0, Math.Max(2.4, second + .2), -2.1, 2.1)} | cut({B(-1, 1, Below, second + .01, -half - .01, half + .01)}) | {Plaster}",
                     Frame("x", 0, -.08, .08, second));
-                Region = [Flat(-1.7, 1.7, -.9, .9)];
-                (Start, Goal, Anchor) = ((-1.5, 0), (1.5, 0), (0, 0));
+                Threshold = options[3];
+                if (Threshold > 0) Code += $"\nsill = {B(-.08, .08, 0, Threshold, -half, half)} | {Metal}";
+                if (hinged)
+                {
+                    // 경첩 위치를 원점으로 두고 문짝과 손잡이를 같은 각도로 돌린다.
+                    int side = options[0] == 1 ? 1 : -1;
+                    double span = w - .04, knob = options[2];
+                    string swing = $" | rot(0,0,{N(side * options[1])}) | move(0.11,{N(side * (half - .02))},0)";
+                    string Leaf(double x0, double x1, double y0, double y1, double z0, double z1) =>
+                        B(x0, x1, y0, y1, side > 0 ? z0 : -z1, side > 0 ? z1 : -z0) + swing;
+                    Code += $"\nleaf = {Leaf(-.02, .02, .005, second - .01, 0, span)} | {Oak}";
+                    if (knob > 0) Code += $"\nhandle = {Leaf(-.02 - knob, -.02, .93, .99, span - .17, span - .04)} | {Metal}";
+                }
+                Region = [Flat(-1.7, across + .2, -1.3, 1.3)];
+                (Start, Goal, Anchor) = ((-1.5, 0), (across, 0), (0, 0));
                 break;
             case PassageKind.Corner:
                 const double leg = 2.4;
@@ -47,38 +62,44 @@ public sealed class Passage
                     $"floor = {B(-4.5, outer, -.12, 0, -.6, w + .6)} | add({B(-.6, w + .6, -.12, 0, -4.5, w)}) | {Oak}",
                     $"walls = {B(-leg, outer, 0, second, -leg, outer)} | cut({B(-3, w, Below, 4, 0, w)}) | cut({B(0, w, Below, 4, -3, .5 * w)}) | cut({B(-3, -Wall, Below, 4, -3, -Wall)}) | {Plaster}",
                     $"ceiling = {B(-leg, outer, second, second + .1, -leg, outer)} | cut({B(-3, -Wall, 0, 4, -3, -Wall)}) | {Plaster}");
+                if (options[0] > 0)
+                    Code += $"\nhydrant = {B(-1.15, -.55, 0, 1.4, w - options[0], w)} | mat(\"red\", color=(0.72,0.21,0.17))";
                 Region = [Flat(-3.55, w, 0, w), Flat(0, w, -3.55, w)];
                 (Start, Goal, Anchor) = ((-3.4, half), (half, -3.4), (half, half));
                 break;
             case PassageKind.Stairs:
-                rise = second;
-                double top = Steps * rise, end = Steps * Run + 2.3, high = top + Headroom;
-                var profile = new List<string> { P(0, 0) };
-                for (int i = 0; i < Steps; i++)
-                {
-                    profile.Add(P(i * Run, (i + 1) * rise));
-                    if (i < Steps - 1) profile.Add(P((i + 1) * Run, (i + 1) * rise));
-                }
-                profile.Add(P(end, top));
-                profile.Add(P(end, 0));
-                Code = Join(
-                    $"floor = {B(-2.6, end, -.12, 0, -half - .5, half + .5)} | {Oak}",
-                    $"stairs = extrude2d([{string.Join(", ", profile)}], d0={N(-half)}, d1={N(half)}, plane=\"xz\") | mat(\"stone\", color=(0.56, 0.55, 0.62), roughness=0.7)",
-                    $"walls = {B(-.5, end, 0, high, -half - Wall, half + Wall)} | cut({B(-3, 9, Below, 9, -half, half)}) | {Plaster}",
-                    $"ceiling = {B(-.5, end, high, high + .1, -half - Wall, half + Wall)} | add({B(-.5, .3, Headroom, high + .05, -half, half)}) | {Plaster}");
-                Region = [Flat(-1.8, end - .8, -half, half)];
-                (Start, Goal, Anchor) = ((-1.65, 0), (end - 1, 0), (0, 0));
+                stairs = new Staircase(w, second, options);
+                (Code, Region, Start, Goal, Anchor) = (stairs.Code, stairs.Region, stairs.Start, stairs.Goal, (0, 0));
                 break;
-            default:
+            case PassageKind.Elevator:
+                double cabin = options[0] / 2, rear = .1 + options[1];
+                Code = Join(
+                    $"floor = {B(-2.9, .1, -.12, 0, -1.9, 1.9)} | {Oak}",
+                    $"floor_cabin = {B(.1, rear, -.12, 0, -cabin, cabin)} | {Metal}",
+                    $"walls = {B(-.1, .1, 0, 2.4, -cabin - .35, cabin + .35)} | cut({B(-1, 1, Below, second + .01, -half - .01, half + .01)}) | {Metal}",
+                    Frame("x", 0, -.08, .08, second),
+                    $"walls_rear = {B(rear, rear + Wall, 0, 2.4, -cabin - Wall, cabin + Wall)} | {Metal}",
+                    $"walls_left = {B(.1, rear, 0, 2.4, -cabin - Wall, -cabin)} | {Metal}",
+                    $"walls_right = {B(.1, rear, 0, 2.4, cabin, cabin + Wall)} | {Metal}",
+                    $"ceiling = {B(.1, rear, 2.4, 2.5, -cabin, cabin)} | {Plaster}");
+                if (options[2] > 0) Code += $"\nrail = {B(rear - options[2], rear, .86, .92, -cabin, cabin)} | {Metal}";
+                Region = [Flat(-1.8, .1, -1.2, 1.2), Flat(.1, rear, -cabin, cabin)];
+                (Start, Goal, Anchor) = ((-1.55, 0), (.1 + options[1] / 2, 0), (0, 0));
+                break;
+            case PassageKind.SideDoor:
                 const double lintel = 2.1, ceiling = 2.45;
                 Code = Join(
                     $"floor = {B(-3.9, 1.8, -.12, 0, -.1, second + .5)} | add({B(-1.6, 1.8, -.12, 0, -3.2, 0)}) | {Oak}",
                     $"walls = {B(-1.6, 1.8, 0, ceiling, -Wall, second + Wall)} | cut({B(-3, 3, Below, 4, 0, second)}) | cut({B(-half - .01, half + .01, Below, lintel + .01, -1, .5 * second)}) | {Plaster}",
                     Frame("z", 0, -Wall, 0, lintel),
                     $"ceiling = {B(-1.6, 1.8, ceiling, ceiling + .1, -Wall, second + Wall)} | {Plaster}");
+                Threshold = options[0];
+                if (Threshold > 0) Code += $"\nsill = {B(-half, half, 0, Threshold, -Wall, 0)} | {Metal}";
                 Region = [Flat(-3.1, 1.2, 0, second), Flat(-.7, .7, -2.3, second / 2)];
                 (Start, Goal, Anchor) = ((-2.95, second / 2), (0, -2.05), (0, second / 2));
                 break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(kind));
         }
     }
 
@@ -100,7 +121,6 @@ public sealed class Passage
 
     static Box Flat(double x0, double x1, double z0, double z1) => new(x0, x1, 0, 0, z0, z1);
     static string N(double value) => Math.Round(value, 4).ToString(CultureInfo.InvariantCulture);
-    static string P(double x, double y) => $"({N(x)}, {N(y)})";
     static string Join(params string[] lines) => string.Join('\n', lines);
 
     // Sculta는 Z축이 위이므로 화면의 Z는 부호를 바꾼 Y가 된다.
@@ -108,7 +128,13 @@ public sealed class Passage
         $"box({N(x1 - x0)}, {N(z1 - z0)}, {N(y1 - y0)}, at=({N((x0 + x1) / 2)}, {N(-(z0 + z1) / 2)}, {N((y0 + y1) / 2)}))";
 
     /// <summary>계단코를 이은 경사면의 높이. 평지에서는 0이다.</summary>
-    public double Ground(double x) => rise == 0 ? 0 : Math.Clamp((x + Run) * Slope, 0, Steps * rise);
+    public double Ground(double x, double z) => stairs?.Ground(x, z) ?? 0;
+
+    public double HeightChange(double xMin, double zMin, double zMax, double dx, double dz) =>
+        stairs?.HeightChange(xMin, zMin, zMax, dx, dz) ?? 0;
+
+    public double Distance(double x, double z, (double X, double Z) target) =>
+        Math.Abs(x - target.X) + Math.Abs(z - target.Z) + (stairs?.Detour(x, z, target.X, target.Z) ?? 0);
 
     public bool Inside(double x, double z)
     {
@@ -117,9 +143,14 @@ public sealed class Passage
         return false;
     }
 
-    /// <summary>축에 나란한 면만 가진 닫힌 삼각형 입체를 최대 크기의 상자들로 덮는다.</summary>
+    /// <summary>기울어진 직육면체는 방향을 보존하고 나머지 입체는 축 정렬 상자들로 분해한다.</summary>
     public void AddSolid(double[] p)
     {
+        if (InclinedBox.Read(p) is { } tilted)
+        {
+            Inclined.Add(tilted);
+            return;
+        }
         for (int i = 0; i < p.Length; i++) p[i] = Math.Round(p[i], 4);
         var axes = new double[3][];
         for (int a = 0; a < 3; a++)

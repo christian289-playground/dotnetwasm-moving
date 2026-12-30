@@ -9,8 +9,9 @@ const AMBER = 0xffb552, MINT = 0x63dfba, RED = 0xff4d48;
 const views = [
   { eye: [.58, .62, .82], cut: 1.25 },
   { eye: [.62, 1.05, .62], cut: .62 },
-  { eye: [-.42, .62, 1], cut: 0 },
-  { eye: [.36, 1.02, .8], cut: .62 }
+  { eye: [-.42, .8, 1], cut: 0 },
+  { eye: [.36, 1.02, .8], cut: .62 },
+  { eye: [-.65, 1.15, .86], cut: .7 }
 ];
 
 /** 장면 그리기만 맡는다. 충돌과 경로는 모두 C#에서 받는다. */
@@ -172,6 +173,8 @@ export function createStage(canvas) {
     return mesh;
   }
   const from = marker('출발', '#a8acc0'), to = marker('도착', '#63dfba');
+  const landing = marker('계단참', '#fff0cf');
+  let view = views[0].eye;
 
   // 휠과 빈 곳 끌기는 시점, 가구와 고리 끌기는 움직임이다. 가구 판정이 먼저 등록되어야 한다.
   const ray = new THREE.Raycaster(), pointer = new THREE.Vector2(), level = new THREE.Plane(new THREE.Vector3(0, 1, 0)), hit = new THREE.Vector3();
@@ -281,13 +284,6 @@ export function createStage(canvas) {
     group.clear();
   }
 
-  function cutPlanes(slope, top) {
-    if (full) return [];
-    if (!slope) return [new THREE.Plane(new THREE.Vector3(0, -1, 0), views[kind].cut)];
-    const n = new THREE.Vector3(slope, -1, 0), k = n.length();
-    return [new THREE.Plane(n.divideScalar(k), (.27 * slope + .3) / k), new THREE.Plane(new THREE.Vector3(0, -1, 0), top + .3)];
-  }
-
   const pose = new THREE.Quaternion(), lean = new THREE.Quaternion(), X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
   function place(target, [x, y, z, yaw, tilt]) {
     target.position.set(x, y, z);
@@ -369,32 +365,48 @@ export function createStage(canvas) {
     },
 
     /** Sculta가 만든 집을 단면으로 자른 아래쪽과 비쳐 보이는 위쪽으로 그린다. */
-    house(model, nextKind, slope, top) {
+    house(model, nextKind, stairShape) {
       dispose(house);
       kind = nextKind;
-      const planes = cutPlanes(slope, top);
+      landing.visible = false;
+      const stairs = kind === 2;
+      view = stairs && stairShape === 2 ? [.55, 1.25, .85] : stairs && stairShape === 3 ? [-.46, 1.16, 1] : views[kind].eye;
+      const planes = full || stairs ? [] : [new THREE.Plane(new THREE.Vector3(0, -1, 0), views[kind].cut)];
       const above = planes.map(p => p.clone().negate());
       model.updateMatrixWorld(true);
       const meshes = [];
       model.traverse(node => node.isMesh && meshes.push(node));
       for (const mesh of meshes) {
-        const name = mesh.name || mesh.parent.name, base = mesh.material;
-        const cuts = /walls/.test(name), roof = /ceiling/.test(name);
-        if (!roof) {
-          const solid = new THREE.Mesh(mesh.geometry, finish(base.clone(), { cap: cuts, planks: /floor/.test(name) }));
+        const name = mesh.name + mesh.parent.name, base = mesh.material;
+        const cuts = /walls/.test(name), roof = /ceiling/.test(name), beam = /beam/.test(name);
+        // Sculta는 여러 계단·기둥에 같은 메시를 쓴다. 도형을 바꾸지 않고 각 노드의 변환을 보존한다.
+        const landmark = /stairs|platform|landing|rail|frame|leaf|floor_cabin/.test(name);
+        if (/landing/.test(name)) {
+          const box = new THREE.Box3().setFromObject(mesh);
+          box.getCenter(landing.position);
+          landing.position.y = box.max.y + .012;
+          landing.visible = true;
+        }
+        if (!roof && !(stairs && cuts && !full)) {
+          const solid = new THREE.Mesh(mesh.geometry, finish(base.clone(), { cap: cuts, planks: /floor|platform|landing/.test(name) }));
           if (cuts) Object.assign(solid.material, { side: THREE.DoubleSide, clippingPlanes: planes, clipShadows: true, shadowSide: THREE.DoubleSide });
           solid.castShadow = !/floor/.test(name);
           solid.receiveShadow = true;
           solid.userData.owned = true;
           solid.userData.wall = cuts;
+          solid.userData.landmark = landmark;
+          solid.applyMatrix4(mesh.matrixWorld);
           house.add(solid);
         }
         if (roof || cuts && !full) {
-          const veil = new THREE.Mesh(mesh.geometry, new THREE.MeshBasicMaterial({ color: 0xaeb2e8, transparent: true,
-            opacity: roof ? .022 : .045, depthWrite: false, clippingPlanes: roof ? [] : above, clipIntersection: true }));
-          const edges = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, 20), new THREE.LineBasicMaterial({ color: 0x9da3d8,
-            transparent: true, opacity: roof ? .16 : .34, clippingPlanes: roof ? [] : above, clipIntersection: true }));
+          const veil = new THREE.Mesh(mesh.geometry, new THREE.MeshBasicMaterial({ color: beam ? AMBER : 0xaeb2e8, transparent: true,
+            opacity: beam ? .18 : roof ? .022 : .045, depthWrite: false, clippingPlanes: roof ? [] : above, clipIntersection: true }));
+          const edges = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, 20), new THREE.LineBasicMaterial({ color: beam ? AMBER : 0x9da3d8,
+            transparent: true, opacity: beam ? .75 : roof || stairs ? .16 : .34, clippingPlanes: roof ? [] : above, clipIntersection: true }));
           veil.userData.owned = edges.userData.owned = true;
+          veil.userData.landmark = beam;
+          veil.applyMatrix4(mesh.matrixWorld);
+          edges.applyMatrix4(mesh.matrixWorld);
           house.add(veil, edges);
         }
         base.dispose();
@@ -407,8 +419,12 @@ export function createStage(canvas) {
       if (!landmarks.length) return;
       turned = false;
       const target = new THREE.Box3().setFromPoints(landmarks).getCenter(new THREE.Vector3());
-      const eye = new THREE.Vector3(...views[kind].eye).normalize(), p = new THREE.Vector3();
-      const h = canvas.clientHeight, top = 1 - 2 * Math.min(165, h * .23) / h, bottom = -1 + 2 * 100 / h;
+      const eye = new THREE.Vector3(...view).normalize(), p = new THREE.Vector3();
+      const h = canvas.clientHeight, w = canvas.clientWidth;
+      const top = 1 - 2 * Math.min(165, h * .23) / h;
+      // 작은 화면에서는 결과 문구가 여러 줄이 되어 계단참을 가리지 않도록 자리를 남긴다.
+      const bottom = -1 + 2 * (w < 340 ? 168 : w < 660 ? 142 : 112) / h;
+      const span = w < 660 ? 1.76 : 1.9;
       let distance = 8;
       for (let i = 0; i < 14; i++) {
         camera.position.copy(target).addScaledVector(eye, distance);
@@ -422,7 +438,7 @@ export function createStage(canvas) {
         const tall = distance * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
         target.addScaledVector(p.setFromMatrixColumn(camera.matrixWorld, 0), (l + r) / 2 * tall * camera.aspect);
         target.addScaledVector(p.setFromMatrixColumn(camera.matrixWorld, 1), ((b + t) / 2 - (top + bottom) / 2) * tall);
-        distance *= Math.max((r - l) / 1.9, (t - b) / (top - bottom));
+        distance *= Math.max((r - l) / span, (t - b) / (top - bottom));
       }
       controls.maxDistance = distance * 1.8;
       controls.target.copy(target);
@@ -442,18 +458,20 @@ export function createStage(canvas) {
       from.position.set(start[0], start[1] + .008, start[2]);
       to.position.set(goal[0], goal[1] + .008, goal[2]);
       landmarks = [];
-      if (kind === 1) {
-        const wall = new THREE.Box3();
-        for (const mesh of house.children) if (mesh.userData.wall) wall.expandByObject(mesh);
-        landmarks.push(new THREE.Vector3(wall.max.x, 0, wall.max.z));
-        for (const [x, y, z] of [start, goal])
-          for (const dx of [-framing.x / 2, framing.x / 2])
-            for (const dz of [-framing.z / 2, framing.z / 2])
-              landmarks.push(new THREE.Vector3(x + dx, y, z + dz), new THREE.Vector3(x + dx, y + framing.y, z + dz));
-      } else {
-        for (const [x, y, z] of [start, goal])
-          for (const [dx, dz] of [[-.85, 0], [.85, 0], [0, -.5], [0, .5]]) landmarks.push(new THREE.Vector3(x + dx, y, z + dz), new THREE.Vector3(x + dx * .7, y + .9, z + dz * .7));
+      const wall = new THREE.Box3();
+      for (const mesh of house.children) {
+        if (kind === 1 && mesh.userData.wall) wall.expandByObject(mesh);
+        if (!mesh.userData.landmark) continue;
+        const { min, max } = new THREE.Box3().setFromObject(mesh);
+        for (const x of [min.x, max.x])
+          for (const z of [min.z, max.z]) landmarks.push(new THREE.Vector3(x, min.y, z), new THREE.Vector3(x, max.y, z));
       }
+      if (kind === 1) landmarks.push(new THREE.Vector3(wall.max.x, 0, wall.max.z));
+      if (landing.visible) landmarks.push(landing.position.clone().addScaledVector(Y, framing.y));
+      for (const [x, y, z] of [start, goal])
+        for (const dx of [-framing.x / 2, framing.x / 2])
+          for (const dz of [-framing.z / 2, framing.z / 2])
+            landmarks.push(new THREE.Vector3(x + dx, y, z + dz), new THREE.Vector3(x + dx, y + framing.y, z + dz));
     },
 
     pose(state) {
