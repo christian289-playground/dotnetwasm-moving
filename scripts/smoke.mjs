@@ -19,15 +19,36 @@ await verify(async (page, checkPage) => {
     input.dispatchEvent(new Event('input'));
   }, value);
 
-  // 세우기 안내에서 경로를 찾아도 탁자를 눕히거나 출발 위치를 바꾸지 않는다.
+  const drag = async ([x, y], dx, dy) => {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y + dy, { steps: 8 });
+    await page.mouse.up();
+    return state();
+  };
+
+  // 세로 고리를 끌어 중간 각도에 멈추고, 다시 눕혔다 세워도 가구는 제자리에 있다.
   const start = await state();
-  await page.click('#stand');
-  await page.click('#plan-here');
+  const leaning = await drag(await grab('tilt'), 0, -30);
+  assert.ok(leaning[4] > 0 && leaning[4] < 90, '기울기를 연속으로 조절할 수 없음');
+  // 손잡이가 아닌 고리 위쪽의 선을 집어도 기울일 수 있다.
+  const [, cy] = await grab('body'), [tx, ty] = await grab('tilt');
+  assert.equal((await drag([tx, 2 * cy - ty], 0, 180))[4], 0);
+  const raised = await drag(await grab('tilt'), 0, -200);
+  assert.equal(raised[4], 90);
+  for (const i of [0, 2, 3, 5]) assert.equal(raised[i], start[i]);
+  await page.click('#plan');
   await settle('found');
   await slide('#seek', 0);
   const standing = await state();
   assert.ok(Math.abs(standing[4] - 90) < .01 && standing[6] > 0, '세운 자세에서 출발하지 않음');
   for (const i of [0, 2, 3, 5]) assert.equal(standing[i], start[i]);
+
+  // 가로 고리는 기울기나 위치를 바꾸지 않는다.
+  await page.click('#reset');
+  const turned = await drag(await grab('knob'), 40, 0);
+  assert.ok(Math.abs(turned[3]) > 5, '가로 고리로 회전하지 않음');
+  for (const i of [0, 2, 4, 5]) assert.equal(turned[i], start[i]);
 
   // 좁으면 막히고, 막힌 자리가 표시된다.
   await page.click('#narrow');
