@@ -2,6 +2,7 @@ import { Vector3 } from 'three';
 import { boot, fail, generate, model, part, ready } from './lab.js';
 import { createStage } from './stage.js';
 import { passages, showFields, updateFields, parameters } from './passages.js';
+import { faults, showLoads } from './crew.js';
 
 const $ = selector => document.querySelector(selector);
 const cm = (metres, digits = 1) => (metres * 100).toFixed(digits);
@@ -20,11 +21,15 @@ const ui = {
   guide: $('#ring-guide'), tiltAngle: $('#tilt-angle'), turnAngle: $('#turn-angle'),
   padding: $('#padding'), grip: $('#grip'), handSpace: $('#hand-space'), gripHeight: $('#grip-height'),
   limit: $('#lift-limit'), liftGauge: $('#lift-gauge'),
+  workers: $('#workers'), mass: $('#cargo-mass'), packing: $('#packing-mass'), capacity: $('#worker-limit'),
+  peak: $('#peak'),
+  massX: $('#mass-x'), massY: $('#mass-y'), massZ: $('#mass-z'),
   seek: $('#seek'), play: $('#play'), upright: $('#upright'), ladder: $('#ladder')
 };
 let Mover, stage, item = TABLE, kind = CORNER, state, code = '', bytes;
-let job = 0, playing = 0, length = 0, tightAt = 0;
+let job = 0, playing = 0, length = 0, tightAt = 0, peakAt = 0;
 let measured = null;
+let teamSettings = [], teamFault = 0, invalidLoad = false;
 
 function triangles(mesh) {
   const { index, attributes: { position } } = mesh.geometry, v = new Vector3(), out = [];
@@ -52,7 +57,10 @@ async function construct(width, id) {
   if (id !== job) return null;
   house.updateMatrixWorld(true);
   house.traverse(node => {
-    if (node.isMesh && !/floor/.test(node.name + node.parent.name)) Mover.AddSolid(triangles(node));
+    if (!node.isMesh) return;
+    const name = node.name + node.parent.name;
+    const surface = /floor/.test(name) ? 2 : /stairs|platform|landing|sill/.test(name) ? 1 : 0;
+    Mover.AddSolid(triangles(node), surface);
   });
   return { house, source, options };
 }
@@ -70,8 +78,18 @@ function say(tone = '', title = '', detail = '', caution = false) {
 
 function show(next) {
   state = next;
-  const [x, y, z, yaw, tilt, lift, clearance, blocked] = state;
+  const [x, y, z, yaw, tilt, lift, clearance, blocked, stopped] = state;
   stage.pose([x, y, z, yaw, tilt]);
+  const data = teamSettings.length ? Mover.Workers() : null;
+  teamFault = data?.[0] ?? 0;
+  stage.workers(data);
+  showLoads(data, stopped, !!ui.capacity.value);
+  const issue = faults[teamFault || stopped];
+  if (data) {
+    $('#crew-stats').classList.toggle('fault', !!issue);
+    const note = issue?.[1] ?? (ui.capacity.value ? '입력한 1인 한도와 비교합니다. 운반 안전을 보장하지 않습니다.' : '하중 한도 미설정 · 분담값은 정지 상태의 추정치입니다.');
+    if ($('#crew-note').textContent !== note) $('#crew-note').textContent = note;
+  }
   const turn = ((yaw + 180) % 360 + 360) % 360 - 180;
   ui.yaw.value = turn;
   ui.tilt.value = tilt;
@@ -81,10 +99,10 @@ function show(next) {
   const height = `${Number(cm(lift))} cm`;
   $('#lift-out').textContent = height;
   ui.liftGauge.textContent = `든 높이 ${height}`;
-  $('#clearance').textContent = clearance >= 1 ? '100+' : !blocked && clearance < .001 ? '<0.1' : cm(clearance);
+  $('#clearance').textContent = teamFault ? '—' : clearance >= 1 ? '100+' : !blocked && clearance < .001 ? '<0.1' : cm(clearance);
   $('#gauge').style.setProperty('--fill', Math.min(1, clearance / .3));
-  $('#gauge').classList.toggle('touching', !!blocked);
-  $('#touch').textContent = blocked ? '장애물에 닿았습니다' : '가장 가까운 장애물까지';
+  $('#gauge').classList.toggle('touching', !!blocked || !!issue);
+  $('#touch').textContent = issue ? '작업자 조건 확인' : blocked ? '장애물에 닿았습니다' : '가장 가까운 장애물까지';
 }
 
 /** 진행 중인 탐색과 재생을 멈추고 지난 결과를 지운다. */
@@ -97,6 +115,7 @@ function halt(keepPath = false) {
   if (length) $('#touch').textContent = '가장 가까운 장애물까지';
   length = 0;
   $('#timeline').hidden = true;
+  ui.peak.hidden = true;
   stage.clear();
 }
 
@@ -149,10 +168,35 @@ function applyScene(newPassage) {
   show(next);
 }
 
+function setMass(values) {
+  [ui.mass.value, ui.packing.value, ui.massX.value, ui.massY.value, ui.massZ.value] = values;
+}
+
+function workerSettings() {
+  $('#crew-settings').hidden = !ui.workers.checked;
+  invalidLoad = ui.workers.checked && ![ui.mass, ui.packing, ui.capacity].every(input => input.validity.valid);
+  if (!ui.workers.checked) return [];
+  for (const input of document.querySelectorAll('.crew-detail input')) {
+    input.previousElementSibling.textContent = input.id.startsWith('mass-') ? `${input.value}%` : `${input.value} cm`;
+  }
+  if (invalidLoad) {
+    $('#total-load').textContent = '무게와 한도를 확인하세요';
+    $('#worker-loads').replaceChildren();
+    $('#crew-stats').classList.add('fault');
+    $('#crew-note').textContent = '짐은 0 kg 초과, 포장재는 0 kg 이상이어야 합니다. 한도가 없으면 비워 두세요.';
+    return [];
+  }
+  furniture[item].entered = [ui.mass.value, ui.packing.value, ui.massX.value, ui.massY.value, ui.massZ.value];
+  return [$('#stature').value / 100, $('#shoulder-width').value / 100, $('#arm-length').value / 100,
+    ui.mass.valueAsNumber, ui.packing.valueAsNumber, Number(ui.capacity.value),
+    ui.massX.value / 100, ui.massY.value / 100 - .5, ui.massZ.value / 100];
+}
+
 function equip() {
   const padding = ui.padding.valueAsNumber, grip = Number(ui.grip.value);
-  const zones = Mover.Equip(item, padding / 100, grip, ui.handSpace.value / 100, ui.gripHeight.value / 100);
-  stage.handling(zones, padding > 0);
+  teamSettings = workerSettings();
+  const zones = Mover.Equip(item, padding / 100, grip, ui.handSpace.value / 100, ui.gripHeight.value / 100, teamSettings);
+  stage.handling(zones, padding > 0, teamSettings.length ? grip : 0);
   $('#padding-out').textContent = `${padding} cm`;
   $('#hand-options').hidden = !grip;
   $('#hand-out').textContent = `${ui.handSpace.value} cm`;
@@ -176,11 +220,11 @@ function tableCorner() {
 }
 
 const conditions = () => [item, kind, ui.second.value, ui.upright.checked, ui.limit.value, ui.padding.value,
-  ui.grip.value, ui.handSpace.value, ui.gripHeight.value, ...parameters(passages[kind])].join();
+  ui.grip.value, ui.handSpace.value, ui.gripHeight.value, ...teamSettings, ...parameters(passages[kind])].join();
 
 /** 현재 조건에서 이미 확인한 폭만 눈금으로 보여 준다. */
 function ladder() {
-  const known = measured?.key === conditions() ? measured : null;
+  const known = !invalidLoad && measured?.key === conditions() ? measured : null;
   const { min, max } = ui.width;
   ui.ladder.replaceChildren(...(known?.probes ?? []).map(({ width, ok }) => {
     const tick = document.createElement('i');
@@ -203,9 +247,21 @@ async function search(id, each) {
   return status;
 }
 
+function stopForCrew(measuring = false) {
+  if (invalidLoad) {
+    say('blocked', '작업자 조건을 확인하세요', $('#crew-note').textContent);
+    return true;
+  }
+  // 폭을 다시 재면 벽이나 발 디딤 위치는 달라질 수 있다.
+  if (!teamFault || measuring && teamFault !== 5 && teamFault !== 6) return false;
+  say('blocked', ...faults[teamFault]);
+  return true;
+}
+
 async function plan() {
   await building;
   halt();
+  if (stopForCrew()) return;
   const limit = ui.limit.value / 100;
   if (state[5] > limit + 1e-8) {
     say('blocked', '현재 든 높이가 자동 경로의 한도보다 높습니다', '짐을 조금 내리거나 자동 들기 한도를 높여 주세요.');
@@ -226,18 +282,25 @@ async function plan() {
   if (status === STUCK) {
     say('blocked', '지금 자세에서는 움직일 틈이 없습니다', '처음 위치로 되돌리거나 벽에서 조금 떨어뜨려 주세요.');
   } else if (status === NO_CABIN_POSE) {
-    say('blocked', '승강기 안에서 문을 닫을 자세를 찾지 못했습니다', '내부 폭·깊이와 뒷벽 손잡이 돌출량을 확인하세요.');
+    say('blocked', '승강기 안에서 문을 닫을 자세를 찾지 못했습니다', teamSettings.length
+      ? '작업자도 함께 들어갈 수 있는 내부 공간이 필요합니다.' : '내부 폭·깊이와 뒷벽 손잡이 돌출량을 확인하세요.');
   } else if (status === FOUND) {
-    const [clear, least, checks, moves, position] = Mover.VerifyPath();
+    const [clear, least, checks, moves, position, peak, carrier, peakPosition] = Mover.VerifyPath();
+    if (!clear) throw new Error('찾은 경로가 충돌·작업자 자세 검사를 통과하지 못했습니다.');
     tightAt = position;
-    if (!clear) throw new Error('찾은 경로가 연속 충돌 검사를 통과하지 못했습니다.');
+    if (carrier >= 0) {
+      peakAt = peakPosition;
+      ui.peak.textContent = `경로 최대 ${'ABCD'[carrier]} · ${peak.toFixed(1)} kgf`;
+      ui.peak.hidden = false;
+    }
     const rows = Mover.Path();
     length = rows.at(-6);
     ui.seek.max = length;
     ui.seek.value = 0;
     stage.path(rows);
     $('#timeline').hidden = false;
-    const result = kind === ELEVATOR ? '승강기 안에 싣고 문을 닫을 수 있습니다' : `${ui.width.value} cm에서 통과할 수 있습니다`;
+    const result = teamSettings.length ? `${ui.width.value} cm에서 작업자 동반 경로를 찾았습니다`
+      : kind === ELEVATOR ? '승강기 안에 싣고 문을 닫을 수 있습니다' : `${ui.width.value} cm에서 통과할 수 있습니다`;
     const gap = least < .001 ? '1 mm 미만' : least < .01 ? `${(least * 1000).toFixed(1)} mm` : `${cm(least)} cm`;
     say('found', least < .01 ? '경로 발견 · 여유 1 cm 미만 주의' : result,
       `동작 ${moves}개 · 최소 여유 ${gap} · 연속 검사 ${checks.toLocaleString()}회`, least < .01);
@@ -246,7 +309,8 @@ async function plan() {
     const nearest = Mover.ShowNearest();
     stage.ghost(nearest);
     stage.contacts(Mover.Contacts());
-    const hint = kind === ELEVATOR ? '입구뿐 아니라 내부 폭과 깊이도 확인하세요'
+    const hint = teamSettings.length ? '작업자의 팔과 몸이 지날 공간과 손 위치를 확인하세요'
+      : kind === ELEVATOR ? '입구뿐 아니라 내부 폭과 깊이도 확인하세요'
       : tableCorner() && !ui.upright.checked ? '하늘색 고리를 위로 끌어 탁자를 세워 보세요' : `자세 ${Mover.Visited().toLocaleString()}개 확인`;
     say('blocked', `${ui.width.value} cm에서는 길을 찾지 못했습니다`, `${hint} · 붉은 형상은 도착지에 가장 가까이 간 위치`);
   }
@@ -256,6 +320,7 @@ async function plan() {
 async function measure() {
   await building;
   halt();
+  if (stopForCrew(true)) return;
   const id = job, key = conditions(), tilt = ui.upright.checked, probes = [];
   measured = { key, probes };
   ladder();
@@ -315,6 +380,7 @@ function preset(wide) {
 }
 
 function move({ x = state[0], z = state[2], yaw = state[3], tilt = state[4], lift = state[5] }) {
+  if (invalidLoad) { stopForCrew(); return; }
   show(Mover.MoveTo(x, z, yaw, tilt, lift));
   stage.contacts(Mover.Contacts());
 }
@@ -393,6 +459,8 @@ function choosePassage(next) {
 function chooseFurniture(next) {
   item = next;
   stage.select(furniture[item].body);
+  setMass(furniture[item].entered ?? furniture[item].physics);
+  $('#mass-note').textContent = `모형 질량 ${furniture[item].physics[0]} kg · 실측값이 아닙니다. 실제 무게로 바꿔 주세요.`;
   const { size, tiltsX } = furniture[item];
   $('#tilt-hint').textContent = size[tiltsX ? 1 : 0] > size[2] ? '위로 끌어 세우기 · 아래로 눕히기' : '위로 끌어 눕히기 · 아래로 세우기';
   document.querySelectorAll('#furniture button').forEach((b, i) => b.setAttribute('aria-pressed', i === item));
@@ -403,10 +471,24 @@ function chooseFurniture(next) {
 function connect() {
   document.querySelectorAll('#passages button').forEach((b, i) => b.onclick = () => { choosePassage(i); rebuild(true).catch(fail); });
   document.querySelectorAll('#furniture button').forEach((b, i) => b.onclick = () => { chooseFurniture(i); changeLoad(); });
-  $('#handling').oninput = changeLoad;
+  $('#handling').oninput = event => {
+    if (event.target === ui.workers && ui.workers.checked && ui.grip.value === '0') {
+      const [width, depth] = furniture[item].size;
+      ui.grip.value = width >= depth ? '1' : '2';
+    }
+    if (ui.grip.value === '0') ui.workers.checked = false;
+    changeLoad();
+  };
+  $('#center-mass').onclick = () => {
+    ui.massX.value = ui.massZ.value = 0;
+    ui.massY.value = 50;
+    changeLoad();
+  };
+  $('#model-mass').onclick = () => { setMass(furniture[item].physics); changeLoad(); };
   $('#unpack').onclick = () => {
     ui.padding.value = 0;
     ui.grip.value = 0;
+    ui.workers.checked = false;
     changeLoad();
   };
   ui.limit.oninput = () => {
@@ -453,6 +535,7 @@ function connect() {
     follow(distance);
   }
   ui.seek.oninput = () => { pauseAt(+ui.seek.value); stage.contacts([]); };
+  ui.peak.onclick = () => { pauseAt(peakAt); stage.contacts([]); };
   $('#pinch').onclick = () => {
     pauseAt(tightAt);
     stage.contacts(Mover.TightSpots());
@@ -493,11 +576,13 @@ async function main() {
   const models = await loading;
   const list = $('#furniture');
   furniture.forEach((f, i) => {
-    const { points, counts } = models[i].userData.hulls;
+    const { points, counts, mass, center } = models[i].userData.hulls;
     const [x, y, z, overhang] = Mover.AddFurniture(points, counts, f.tiltsX, surface(models[i]));
     const body = stage.furniture(models[i], [x, y, z], f.tiltsX);
     const size = [body.size.x, body.size.z, body.size.y].map(m => Math.round(m * 100));
-    Object.assign(f, { overhang, hulls: counts.length, body, size });
+    const physics = [Number(mass.toFixed(3)), 0, 100 * (center.x - x) / body.size.x,
+      50 + 100 * (center.y - y) / body.size.y, 100 * (center.z - z) / body.size.z];
+    Object.assign(f, { overhang, hulls: counts.length, body, size, physics });
     const button = document.createElement('button');
     button.type = 'button';
     const image = Object.assign(new Image(100, 80), { src: stage.portrait(f.body), alt: '' });

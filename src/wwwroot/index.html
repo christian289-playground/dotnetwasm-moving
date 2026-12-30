@@ -43,6 +43,10 @@
           <button id="view" type="button">시점 복원</button>
         </div>
         <div class="report">
+          <div id="crew-summary" hidden>
+            <span id="crew-readout"></span>
+            <button id="peak" type="button" hidden></button>
+          </div>
           <div role="status" aria-live="polite"><strong id="verdict"></strong><span id="detail"></span></div>
           <div id="ring-guide" hidden>
             <span><b class="tilt-guide">기울기 <span id="tilt-angle"></span></b><span id="tilt-hint"></span></span>
@@ -65,12 +69,13 @@
             <div class="title"><h3>포장과 손 여유</h3><button type="button" class="quiet" id="unpack">적용 해제</button></div>
             <label class="slider"><span class="padding-key">포장재 두께 · 한 면</span><output id="padding-out"></output>
               <input id="padding" type="range" min="0" max="6" step="0.5" value="0"></label>
+            <label class="check"><input id="workers" type="checkbox"> 작업자 전신과 하중 반영</label>
             <label class="choice"><span class="hand-key">손 위치</span>
               <select id="grip">
                 <option value="0">손 여유 없음</option>
-                <option value="1">가로 양 끝</option>
-                <option value="2">앞뒤 두 면</option>
-                <option value="3">네 면 모두</option>
+                <option value="1">가로 양 끝 · 2명</option>
+                <option value="2">앞뒤 두 면 · 2명</option>
+                <option value="3">네 면 모두 · 4명</option>
               </select>
             </label>
             <div id="hand-options" class="options" hidden>
@@ -79,7 +84,35 @@
               <label class="slider"><span>잡는 높이 · 바닥부터</span><output id="grip-out"></output>
                 <input id="grip-height" type="range" min="15" max="85" step="5" value="50"></label>
             </div>
-            <div id="load-size" class="specs" hidden><b></b>기본 자세의 가로×세로×높이</div>
+            <div id="load-size" class="specs" hidden><b></b>짐과 손의 가로×세로×높이 · 몸은 별도 검사</div>
+            <div id="crew-settings" class="options" hidden>
+              <div class="title"><h3>운반 하중</h3><button id="model-mass" class="quiet" type="button">모형값 복원</button></div>
+              <small class="hint" id="mass-note"></small>
+              <div class="mass-inputs">
+                <label>짐·내용물 (kg)<input id="cargo-mass" type="number" min="0.001" step="any" required></label>
+                <label>포장재 (kg)<input id="packing-mass" type="number" min="0" value="0" step="any" required></label>
+              </div>
+              <label class="choice"><span>1인 한도 (kgf)</span><input id="worker-limit" type="number" min="0.001" step="any" placeholder="선택 · 미설정"></label>
+              <div class="specs" id="crew-stats">
+                <b id="total-load"></b>
+                <div id="worker-loads"></div>
+                <small id="crew-note">정지 상태의 추정값입니다. 한도를 입력하지 않으면 하중으로 이동을 제한하지 않습니다.</small>
+              </div>
+              <details class="crew-detail" open>
+                <summary>작업자 체격</summary>
+                <label class="slider"><span>키</span><output></output><input id="stature" type="range" min="150" max="200" value="175"></label>
+                <label class="slider"><span>어깨 너비</span><output></output><input id="shoulder-width" type="range" min="36" max="64" value="46"></label>
+                <label class="slider"><span>팔 길이 · 어깨부터 손까지</span><output></output><input id="arm-length" type="range" min="50" max="90" value="76"></label>
+              </details>
+              <details class="crew-detail">
+                <summary>짐의 무게중심</summary>
+                <button id="center-mass" type="button" class="quiet">가운데로 맞추기</button>
+                <label class="slider"><span>가로 쏠림</span><output></output><input id="mass-x" type="range" min="-50" max="50" step="0.1" value="0"></label>
+                <label class="slider"><span>앞뒤 쏠림</span><output></output><input id="mass-z" type="range" min="-50" max="50" step="0.1" value="0"></label>
+                <label class="slider"><span>아래에서부터 높이</span><output></output><input id="mass-y" type="range" min="0" max="100" step="0.1" value="50"></label>
+                <small class="hint">가로·앞뒤는 각 변의 길이에 대한 비율입니다. 0%는 중앙, ±50%는 양 끝입니다. 붉은 점은 포장재까지 합친 무게중심입니다.</small>
+              </details>
+            </div>
           </div>
         </section>
         <section>
@@ -134,7 +167,7 @@
       <section>
         <h2>결과를 읽을 때</h2>
         <p>포장 전 가구는 SimReady의 볼록 충돌체 <b id="hull-count"></b>로 검사하며, 모형 표면은 충돌체 밖으로 최대 <b id="overhang"></b> 나옵니다. 포장하면 보라색 직육면체가 외곽이 되고, 분홍색은 작업자가 손을 놓을 공간입니다. 통로의 충돌 상자는 <b id="solids"></b>입니다.</p>
-        <p>‘좁은 곳’을 누르면 경로에서 검사한 자세 중 여유가 가장 작은 곳에 멈춥니다. 붉은 표시는 가까운 부위입니다. 여유가 1 cm 미만이면 주의를 표시합니다. 작업자의 팔과 몸 전체, 하중, 포장재가 눌리는 정도는 모형에 포함하지 않습니다.</p>
+        <p>‘좁은 곳’을 누르면 검사한 자세 중 여유가 가장 작은 곳에 멈춥니다. 여유가 1 cm 미만이면 주의를 표시합니다. 작업자를 켜면 짐뿐 아니라 팔·머리·몸통·다리·발도 확인합니다.</p>
         <p>경로는 위치 5 cm, 회전 15°, 기울기 30° 간격으로 찾으므로 빠듯한 길은 놓칠 수 있습니다. 문짝은 선택한 각도로 고정됩니다.</p>
       </section>
       <section>
@@ -146,6 +179,16 @@
         <h2>문과 승강기를 지날 때</h2>
         <p>방문과 복도 옆방은 문지방 높이와 앞뒤 폭을 잽니다. 높이를 0으로 설정하면 문지방이 없어집니다. 문지방이 있으면 그 위에서 문틀까지 남은 높이도 확인하세요. 자동 탐색은 설정한 들기 한도 안에서 들어 넘고 다시 낮추는 경로를 찾습니다.</p>
         <p>승강기는 입구 폭과 내부 폭·깊이를 각각 잽니다. 도착 지점에서 짐 전체가 문 안에 들어가야 합니다. 뒤쪽 손잡이에 걸리면 내부 깊이가 충분해 보여도 통과하지 못할 수 있습니다.</p>
+      </section>
+      <section>
+        <h2>작업자가 들어갈 공간</h2>
+        <p>‘작업자 전신과 하중 반영’을 켜면 잡는 면마다 한 명씩 배치합니다. A·B는 선택한 양쪽, 네 면일 때는 가로 양 끝이 A·B, 앞뒤가 C·D입니다. 작업자는 양손을 고정한 채 각자 발밑의 단과 문턱에 맞춰 몸을 굽힙니다.</p>
+        <p>짐과 달리 신체는 이동 간격 2.5 cm, 각도 2° 이하로 나눠 자세를 검사합니다. 보폭, 손 바꾸기, 작업자가 짐을 내려놓고 자리를 바꾸는 과정은 모사하지 않습니다.</p>
+      </section>
+      <section>
+        <h2>실측 무게와 분담 하중</h2>
+        <p>초기 무게는 모형 파일의 물성값이지 실측값이 아닙니다. 실제 짐과 포장재의 질량을 각각 입력하세요. 1인 한도는 현장에서 정한 비교 기준이며, 한도를 넘는 자세는 경로에서 제외합니다.</p>
+        <p>각 손이 받치는 수직 힘을 kgf로 표시합니다. 1 kgf는 약 9.81 N입니다. ‘경로 최대’를 누르면 검사한 자세 중 한 사람에게 가장 큰 힘이 걸린 곳에 멈춥니다. 정적 평형을 가정한 한 가지 분담 예시이며, 가속·미끄러짐·근력·피로를 고려한 안전 판정은 아닙니다.</p>
       </section>
       <details>
         <summary>이 통로의 Sculta 코드</summary>
@@ -212,6 +255,14 @@
       <section>
         <h3>계단참에서 방향을 바꾸는 방법</h3>
         <p>계단코를 잇는 경사면을 기준으로 각 충돌체의 꼭짓점이 바닥에 파묻히지 않는 높이를 구하고 실제 계단 면과의 충돌도 따로 검사합니다. 되돌림 계단은 같은 가로 위치라도 분리벽 양쪽의 바닥 높이가 다릅니다. 탐색할 때도 분리벽을 넘어가는 대신 계단참까지 돌아가는 거리를 반영합니다. <a href="https://github.com/christian289-playground/dotnetwasm-moving/blob/master/src/Staircase.cs">Staircase.cs</a></p>
+      </section>
+      <section>
+        <h3>작업자의 관절과 발 디딤</h3>
+        <p>작업자가 디딜 바닥은 계단과 문턱을 포함한 실제 통로 입체에서 구합니다. 어깨와 손 사이 거리, 팔 길이로 팔꿈치를 정하고 신체를 두께가 있는 선분 14개로 검사합니다. 화면도 같은 관절 좌표를 사용합니다. <a href="https://github.com/christian289-playground/dotnetwasm-moving/blob/master/src/Carrier.cs">Carrier.cs</a></p>
+      </section>
+      <section>
+        <h3>무게중심이 치우친 짐</h3>
+        <p>강체별 질량과 무게중심을 합치고 포장재는 중앙에 고르게 분포한다고 봅니다. 각 손에 균등하게 분담한 상태에서 무게중심 쪽의 두 지지점으로 하중을 옮겨 힘과 회전 모멘트의 합을 맞춥니다. 무게중심의 수직 투영이 손의 지지 범위를 벗어나면 그 자세를 제외합니다. <a href="https://github.com/christian289-playground/dotnetwasm-moving/blob/master/src/CarryLoad.cs">CarryLoad.cs</a></p>
       </section>
       <section>
         <h3>정적 호스팅에 맞춘 선택</h3>

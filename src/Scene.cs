@@ -17,6 +17,18 @@ public sealed class Scene(Passage passage, Furniture furniture)
     public Passage Passage => passage;
     public Furniture Furniture => furniture;
     public long Checks { get; private set; }
+    internal Crew? Team { get; init; }
+    internal CarryFault StopReason { get; private set; }
+
+    internal CarryFault WorkersAt(in Pose p)
+    {
+        if (Team is null) return CarryFault.None;
+        var body = Orient(p);
+        return Team.Evaluate(p, body, Height(p, body));
+    }
+
+    internal bool FitsCabin(in Pose p) => p.X + Orient(p).Bounds.X0 >= .1 &&
+        (Team is null || WorkersAt(p) == CarryFault.None && Team.InsideCabin());
 
     public Oriented Orient(in Pose p) => furniture.Orient(p.Yaw, p.Tilt);
 
@@ -32,7 +44,7 @@ public sealed class Scene(Passage passage, Furniture furniture)
         return y + p.Lift;
     }
 
-    public bool Hits(in Pose p) => Hits(p, Orient(p), 0, 0, 0);
+    public bool Hits(in Pose p) => Hits(p, Orient(p), 0, 0, 0) || WorkersAt(p) != CarryFault.None;
 
     bool Hits(in Pose p, Oriented body, double gx, double gy, double gz)
     {
@@ -59,7 +71,10 @@ public sealed class Scene(Passage passage, Furniture furniture)
     }
 
     /// <summary>이 자세에서 주어진 크기까지 움직여도 닿지 않으면 참이다. 받침 높이가 따라 변하는 몫도 넣는다.</summary>
-    public bool Roomy(in Pose p, double dx, double dz, double yaw, double tilt, double lift)
+    public bool Roomy(in Pose p, double dx, double dz, double yaw, double tilt, double lift) =>
+        Team is null && CargoRoomy(p, dx, dz, yaw, tilt, lift);
+
+    bool CargoRoomy(in Pose p, double dx, double dz, double yaw, double tilt, double lift)
     {
         var body = Orient(p);
         double lean = tilt * furniture.Radius;
@@ -77,7 +92,20 @@ public sealed class Scene(Passage passage, Furniture furniture)
     public bool Clear(in Pose a, in Pose b)
     {
         if (!passage.Inside(a.X, a.Z) || !passage.Inside(b.X, b.Z)) return false;
-        return ClearSpan(a, b);
+        if (!ClearSpan(a, b)) return false;
+        if (Team is null) return true;
+        // 짐과 달리 작업자는 자세가 변한다. 격자 사이와 경로를 다듬을 때도 보폭과 각도를 세분한다.
+        double travel = Math.Abs(a.X - b.X) + Math.Abs(a.Z - b.Z) + Math.Abs(a.Lift - b.Lift);
+        double angle = Math.Abs(a.Yaw - b.Yaw) + Math.Abs(a.Tilt - b.Tilt);
+        int count = Math.Max(1, (int)Math.Ceiling(travel / .025 + angle / (Math.PI / 90)));
+        for (int i = 0; i <= count; i++)
+        {
+            var failure = WorkersAt(Pose.Lerp(a, b, (double)i / count));
+            if (failure == CarryFault.None) continue;
+            StopReason = failure;
+            return false;
+        }
+        return true;
     }
 
     bool ClearSpan(in Pose a, in Pose b)
@@ -86,15 +114,16 @@ public sealed class Scene(Passage passage, Furniture furniture)
         if (!passage.Inside(m.X, m.Z)) return false;
         double dx = Math.Abs(b.X - a.X) / 2, dz = Math.Abs(b.Z - a.Z) / 2;
         double yaw = Math.Abs(b.Yaw - a.Yaw) / 2, tilt = Math.Abs(b.Tilt - a.Tilt) / 2, lift = Math.Abs(b.Lift - a.Lift) / 2;
-        if (Roomy(m, dx, dz, yaw, tilt, lift)) return true;
+        if (CargoRoomy(m, dx, dz, yaw, tilt, lift)) return true;
         bool exact = inclined.Length == 0 && yaw + tilt + lift + passage.Slope == 0 && (dx == 0 || dz == 0);
-        if (exact || dx + dz + lift + (yaw + tilt) * furniture.Radius <= Tolerance || Hits(m)) return false;
+        if (exact || dx + dz + lift + (yaw + tilt) * furniture.Radius <= Tolerance || Hits(m, Orient(m), 0, 0, 0)) return false;
         return ClearSpan(a, m) && ClearSpan(m, b);
     }
 
     /// <summary>처음 막히기 직전까지 움직인 자세.</summary>
     public Pose Advance(in Pose from, in Pose to)
     {
+        StopReason = CarryFault.None;
         if (Clear(from, to)) return to;
         var safe = from;
         for (double low = 0, step = .5; step > 1.0 / 2048; step /= 2)
@@ -112,11 +141,11 @@ public sealed class Scene(Passage passage, Furniture furniture)
         if (Hits(p)) return 0;
         double low = 0, high = 1;
         var body = Orient(p);
-        if (!Hits(p, body, high, high, high)) return high;
+        if (!Hits(p, body, high, high, high) && Team?.Near(high) != true) return high;
         while (high - low > .0005)
         {
             double mid = (low + high) / 2;
-            if (Hits(p, body, mid, mid, mid)) high = mid; else low = mid;
+            if (Hits(p, body, mid, mid, mid) || Team?.Near(mid) == true) high = mid; else low = mid;
         }
         return low;
     }
@@ -127,6 +156,11 @@ public sealed class Scene(Passage passage, Furniture furniture)
         var body = Orient(p);
         double y = Height(p);
         var found = new List<Box>();
+        if (Team is not null)
+        {
+            WorkersAt(p);
+            Team.Near(reach, found);
+        }
         foreach (var solid in solids)
         {
             var box = solid.Grow(reach, reach, reach).Shift(-p.X, -y, -p.Z);

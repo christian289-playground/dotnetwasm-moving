@@ -5,6 +5,7 @@ public static partial class Mover
 {
     static readonly List<Furniture> furniture = [];
     static Furniture selected = null!;
+    static CarryLoad? load;
     static Passage draft = null!;
     static Scene scene = null!;
     static Pose pose;
@@ -21,10 +22,12 @@ public static partial class Mover
 
     /// <summary>기본 자세의 운반 외곽 치수와 화면에 그릴 포장·손 상자 좌표를 한 번에 보낸다.</summary>
     [JSExport]
-    public static double[] Equip(int item, double padding, int grip, double space, double height)
+    public static double[] Equip(int item, double padding, int grip, double space, double height, double[] workerSettings)
     {
         List<Box> zones = [];
         selected = furniture[item].Prepare(padding, grip, space, height, zones);
+        load = workerSettings.Length == 0 || grip == 0 ? null
+            : new CarryLoad(furniture[item].Orient(0, 0).Bounds, padding, grip, zones, workerSettings);
         var b = selected.Orient(0, 0).Bounds;
         return [b.X1 - b.X0, b.Z1 - b.Z0, b.Y1 - b.Y0, .. Flatten(zones)];
     }
@@ -52,13 +55,18 @@ public static partial class Mover
     }
 
     [JSExport]
-    public static void AddSolid(double[] triangles) => draft.AddSolid(triangles);
+    public static void AddSolid(double[] triangles, int surface) => draft.AddSolid(triangles, surface);
+
+    static Scene NewScene(Passage passage) => new(passage, selected)
+    {
+        Team = load is null ? null : new Crew(passage, load)
+    };
 
     /// <summary>가구만 바꾸면 폭 측정 중인 초안 대신 화면의 통로를 그대로 사용한다.</summary>
     [JSExport]
     public static double[] Apply(bool newPassage)
     {
-        scene = new Scene(newPassage ? draft : scene.Passage, selected);
+        scene = NewScene(newPassage ? draft : scene.Passage);
         planner = null;
         return Reset();
     }
@@ -88,8 +96,15 @@ public static partial class Mover
         return new(start.X, start.Z, 0, 0, .01);
     }
 
-    static double[] State(bool blocked) =>
-        [pose.X, scene.Height(pose), pose.Z, Degrees(pose.Yaw), Degrees(pose.Tilt), pose.Lift, scene.Clearance(pose), blocked ? 1 : 0];
+    static double[] State(bool blocked, CarryFault stopped = CarryFault.None) =>
+        [pose.X, scene.Height(pose), pose.Z, Degrees(pose.Yaw), Degrees(pose.Tilt), pose.Lift, scene.Clearance(pose), blocked ? 1 : 0, (int)stopped];
+
+    [JSExport]
+    public static double[] Workers()
+    {
+        scene.WorkersAt(pose);
+        return scene.Team?.Frame() ?? [];
+    }
 
     /// <summary>목표 자세로 연속해서 움직인다. 벽에 막히면 남은 이동을 축별로 나눠 벽을 따라 미끄러진다.</summary>
     [JSExport]
@@ -98,6 +113,7 @@ public static partial class Mover
         var target = new Pose(x, z, Radians(yaw), Radians(tilt), lift);
         marks = [];
         var reached = scene.Advance(pose, target);
+        var stopped = scene.StopReason;
         bool blocked = reached != target;
         if (blocked)
         {
@@ -106,7 +122,7 @@ public static partial class Mover
         }
         pose = reached;
         if (blocked) Mark(pose);
-        return State(blocked);
+        return State(blocked, stopped);
     }
 
     static void Mark(in Pose at)
@@ -126,7 +142,7 @@ public static partial class Mover
     [JSExport]
     public static void PlanDraft(bool allowTilt, double liftLimit)
     {
-        var trial = new Scene(draft, selected);
+        var trial = NewScene(draft);
         planner = new Planner(trial, StartPose(trial), allowTilt, liftLimit);
     }
 
@@ -185,7 +201,7 @@ public static partial class Mover
     [JSExport]
     public static double[] TightSpots() => Flatten(scene.Contacts(pose, scene.Clearance(pose) + .002));
 
-    /// <summary>다듬은 경로의 [통과 여부, 최소 여유 표본, 검사 횟수, 동작 수, 해당 재생 위치].</summary>
+    /// <summary>다듬은 경로의 통과 여부, 여유 표본, 검사·동작 수, 최소 여유 위치와 최대 분담 하중·작업자·위치.</summary>
     [JSExport]
     public static double[] VerifyPath()
     {
@@ -193,20 +209,31 @@ public static partial class Mover
         long before = scene.Checks;
         bool clear = true;
         double least = double.MaxValue, travelled = 0, tightAt = 0;
+        double peak = 0, peakAt = 0;
+        int carrier = -1;
         for (int i = 1; i < path.Count; i++)
         {
             clear &= scene.Clear(path[i - 1], path[i]);
             double length = planner.Length(path[i - 1], path[i]);
             int parts = Math.Max(1, (int)Math.Ceiling(length / .04));
+            if (scene.Team is not null)
+                parts = Math.Max(parts, (int)Math.Ceiling(Math.Abs(path[i].Tilt - path[i - 1].Tilt) / Radians(2)));
             for (int k = i == 1 ? 0 : 1; k <= parts; k++)
             {
                 double t = (double)k / parts;
-                double gap = scene.Clearance(Pose.Lerp(path[i - 1], path[i], t));
+                var p = Pose.Lerp(path[i - 1], path[i], t);
+                double gap = scene.Clearance(p);
                 if (gap < least) (least, tightAt) = (gap, travelled + length * t);
+                if (scene.Team is not null)
+                {
+                    clear &= scene.WorkersAt(p) == CarryFault.None;
+                    var (index, force) = scene.Team.Heaviest();
+                    if (force > peak) (peak, carrier, peakAt) = (force, index, travelled + length * t);
+                }
             }
             travelled += length;
         }
-        return [clear ? 1 : 0, least, scene.Checks - before, path.Count - 1, tightAt];
+        return [clear ? 1 : 0, least, scene.Checks - before, path.Count - 1, tightAt, peak, carrier, peakAt];
     }
 
     /// <summary>막힌 탐색에서 목적지에 가장 가까이 간 자세와 닿은 곳을 보여 준다.</summary>

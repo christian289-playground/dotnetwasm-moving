@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createCrewView } from './crew.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
@@ -97,6 +98,7 @@ export function createStage(canvas) {
   const wrapEdges = new THREE.LineBasicMaterial({ color: 0xd1baff, toneMapped: false });
   const handEdges = new THREE.LineBasicMaterial({ color: 0xffacce, toneMapped: false });
   let current, packed = false, reach = 1, kind = 0, full = false, showHulls = false, landmarks = [], turned = false;
+  let crewView, crewGrip = 0, fitCrew = false;
 
   const rings = new THREE.Group();
   scene.add(rings);
@@ -150,6 +152,7 @@ export function createStage(canvas) {
     rings.visible = depth > camera.near;
     if (!rings.visible) return;
     const pixel = 2 * depth * renderer.getPixelRatio() / (canvas.height * camera.projectionMatrix.elements[5]);
+    crewView?.scale(pixel);
     const flat = Math.max(reach + .16, 24 * pixel);
     const outer = flat + Math.max(.14, 14 * pixel);
     turn.loop.scale.setScalar(flat);
@@ -390,7 +393,9 @@ export function createStage(canvas) {
     },
 
     /** C#의 충돌 상자를 그대로 사용한다. 앞 세 값은 손 여유를 포함한 외곽 치수다. */
-    handling(data, enclosed) {
+    handling(data, enclosed, grip) {
+      fitCrew = crewGrip !== grip;
+      crewGrip = grip;
       dispose(zones);
       dispose(contours);
       packed = enclosed;
@@ -404,6 +409,11 @@ export function createStage(canvas) {
         contours.add(new THREE.LineSegments(new THREE.EdgesGeometry(geometry), film ? wrapEdges : handEdges));
       }
       draw();
+    },
+
+    workers(data) {
+      if (data && !crewView) crewView = createCrewView(scene);
+      crewView?.show(data);
     },
 
     /** Sculta가 만든 집을 단면으로 자른 아래쪽과 비쳐 보이는 위쪽으로 그린다. */
@@ -465,7 +475,7 @@ export function createStage(canvas) {
       const h = canvas.clientHeight, w = canvas.clientWidth;
       const top = 1 - 2 * Math.min(165, h * .23) / h;
       // 작은 화면에서는 결과 문구가 여러 줄이 되어 계단참을 가리지 않도록 자리를 남긴다.
-      const bottom = -1 + 2 * (w < 340 ? 168 : w < 660 ? 142 : 112) / h;
+      const bottom = -1 + 2 * ((w < 340 ? 168 : w < 660 ? 142 : 112) + (crewGrip ? 26 : 0)) / h;
       const span = w < 660 ? 1.76 : 1.9;
       let distance = 8;
       for (let i = 0; i < 14; i++) {
@@ -510,10 +520,14 @@ export function createStage(canvas) {
       }
       if (kind === 1) landmarks.push(new THREE.Vector3(wall.max.x, 0, wall.max.z));
       if (landing.visible) landmarks.push(landing.position.clone().addScaledVector(Y, framing.y));
+      const side = crewGrip ? reach + .66 : 0;
+      const w = Math.max(framing.x / 2, side), d = Math.max(framing.z / 2, side);
       for (const [x, y, z] of [start, goal])
-        for (const dx of [-framing.x / 2, framing.x / 2])
-          for (const dz of [-framing.z / 2, framing.z / 2])
+        for (const dx of [-w, w])
+          for (const dz of [-d, d])
             landmarks.push(new THREE.Vector3(x + dx, y, z + dz), new THREE.Vector3(x + dx, y + framing.y, z + dz));
+      if (fitCrew && !turned) stage.frame();
+      fitCrew = false;
     },
 
     pose(state) {

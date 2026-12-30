@@ -68,20 +68,25 @@ public sealed class Furniture
         if (padding > 0) zones.Add(bounds);
         double y = bounds.Y0 + height * (bounds.Y1 - bounds.Y0);
         // 한 손은 폭 12 cm, 높이 14 cm. 각 면의 1/4, 3/4 지점에서 가구와 함께 회전한다.
-        for (int side = -1; side <= 1; side += 2)
-            for (int hand = -1; hand <= 1; hand += 2)
-            {
-                if ((grip & 1) != 0)
+        // 같은 작업자의 양손을 나란히 보관한다. 가로 양 끝부터, 이어서 앞뒤 두 면 순이다.
+        for (int axis = 1; axis <= 2; axis++)
+        {
+            if ((grip & axis) == 0) continue;
+            for (int side = -1; side <= 1; side += 2)
+                for (int hand = -1; hand <= 1; hand += 2)
                 {
-                    double x = side < 0 ? bounds.X0 - space : bounds.X1, z = hand * bounds.Z1 / 2;
-                    zones.Add(new(x, x + space, y - .07, y + .07, z - .06, z + .06));
+                    if (axis == 1)
+                    {
+                        double x = side < 0 ? bounds.X0 - space : bounds.X1, z = hand * bounds.Z1 / 2;
+                        zones.Add(new(x, x + space, y - .07, y + .07, z - .06, z + .06));
+                    }
+                    else
+                    {
+                        double z = side < 0 ? bounds.Z0 - space : bounds.Z1, x = hand * bounds.X1 / 2;
+                        zones.Add(new(x - .06, x + .06, y - .07, y + .07, z, z + space));
+                    }
                 }
-                if ((grip & 2) != 0)
-                {
-                    double z = side < 0 ? bounds.Z0 - space : bounds.Z1, x = hand * bounds.X1 / 2;
-                    zones.Add(new(x - .06, x + .06, y - .07, y + .07, z, z + space));
-                }
-            }
+        }
         return new Furniture(this, padding > 0, zones);
     }
 
@@ -116,6 +121,8 @@ public readonly record struct Vec(double X, double Y, double Z)
 {
     public double Length => Math.Sqrt(X * X + Y * Y + Z * Z);
     public static Vec operator -(Vec a, Vec b) => new(a.X - b.X, a.Y - b.Y, a.Z - b.Z);
+    public static Vec operator +(Vec a, Vec b) => new(a.X + b.X, a.Y + b.Y, a.Z + b.Z);
+    public static Vec operator *(Vec v, double scale) => new(v.X * scale, v.Y * scale, v.Z * scale);
     public static double Dot(Vec a, Vec b) => a.X * b.X + a.Y * b.Y + a.Z * b.Z;
     public static Vec Cross(Vec a, Vec b) => new(a.Y * b.Z - a.Z * b.Y, a.Z * b.X - a.X * b.Z, a.X * b.Y - a.Y * b.X);
 }
@@ -198,6 +205,9 @@ public sealed class Oriented
     public OrientedHull[] Hulls { get; }
     public readonly Box Bounds;
     public double FlatRadius { get; }
+    internal Axes Rotation { get; }
+    internal Vec Right { get; }
+    internal Vec Forward { get; }
     Dictionary<Axes, OrientedHull[]>? projections;
 
     internal OrientedHull[] Project(Axes axes)
@@ -211,6 +221,11 @@ public sealed class Oriented
     public Oriented(Hull[] hulls, double yaw, double tilt, bool aroundX)
     {
         double ct = Math.Cos(tilt), st = Math.Sin(tilt), cy = Math.Cos(yaw), sy = Math.Sin(yaw);
+        Right = new(cy, 0, -sy);
+        Forward = new(sy, 0, cy);
+        Rotation = aroundX
+            ? new Axes(Right, new(sy * st, ct, cy * st), new(sy * ct, -st, cy * ct))
+            : new Axes(new(cy * ct, st, -sy * ct), new(-cy * st, ct, sy * st), Forward);
         Hulls = new OrientedHull[hulls.Length];
         var bounds = new Vec[hulls.Length * 2];
         for (int h = 0; h < hulls.Length; h++)
@@ -218,12 +233,8 @@ public sealed class Oriented
             var verts = new Vec[hulls[h].Verts.Length];
             for (int i = 0; i < verts.Length; i++)
             {
-                var v = hulls[h].Verts[i];
-                var (x, y, z) = aroundX
-                    ? (v.X, v.Y * ct - v.Z * st, v.Y * st + v.Z * ct)
-                    : (v.X * ct - v.Y * st, v.X * st + v.Y * ct, v.Z);
-                verts[i] = new(x * cy + z * sy, y, z * cy - x * sy);
-                FlatRadius = Math.Max(FlatRadius, Math.Sqrt(x * x + z * z));
+                var v = verts[i] = Rotation.World(hulls[h].Verts[i]);
+                FlatRadius = Math.Max(FlatRadius, Math.Sqrt(v.X * v.X + v.Z * v.Z));
             }
             var oriented = Hulls[h] = new(verts, hulls[h].Faces);
             var b = oriented.Bounds;

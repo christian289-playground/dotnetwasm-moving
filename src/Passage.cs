@@ -23,6 +23,8 @@ public sealed partial class Passage
     /// <summary>탐색 격자가 통로 중심선을 지나도록 맞추는 기준점.</summary>
     public (double X, double Z) Anchor { get; }
     public List<Box> Solids { get; } = [];
+    internal List<Box> Floors { get; } = [];
+    internal List<Box> Barriers { get; } = [];
     internal List<InclinedBox> Inclined { get; } = [];
     public double Threshold { get; }
     internal bool HasProtrusion { get; }
@@ -38,7 +40,7 @@ public sealed partial class Passage
                 bool hinged = options[0] != 0;
                 double across = hinged ? 2.85 : 1.5;
                 Code = Join(
-                    $"floor = {B(-2.9, across + 1.4, -.12, 0, -2.1, 2.1)} | {Oak}",
+                    $"floor = {B(-3.4, across + 1.9, -.12, 0, -2.1, 2.1)} | {Oak}",
                     $"walls = {B(-.08, .08, 0, Math.Max(2.4, second + .2), -2.1, 2.1)} | cut({B(-1, 1, Below, second + .01, -half - .01, half + .01)}) | {Plaster}",
                     Frame("x", 0, -.08, .08, second));
                 Threshold = options[3];
@@ -64,7 +66,7 @@ public sealed partial class Passage
                 HasProtrusion = options[0] > 0;
                 double outer = w + Wall;
                 Code = Join(
-                    $"floor = {B(-4.8, outer, -.12, 0, -.6, w + .6)} | add({B(-.6, w + .6, -.12, 0, -4.5, w)}) | {Oak}",
+                    $"floor = {B(-5.4, outer, -.12, 0, -.8, w + .8)} | add({B(-.8, w + .8, -.12, 0, -5.3, w)}) | {Oak}",
                     $"walls = {B(-leg, outer, 0, second, -leg, outer)} | cut({B(-3, w, Below, 4, 0, w)}) | cut({B(0, w, Below, 4, -3, .5 * w)}) | cut({B(-3, -Wall, Below, 4, -3, -Wall)}) | {Plaster}",
                     $"ceiling = {B(-leg, outer, second, second + .1, -leg, outer)} | cut({B(-3, -Wall, 0, 4, -3, -Wall)}) | {Plaster}");
                 if (options[0] > 0)
@@ -79,7 +81,7 @@ public sealed partial class Passage
             case PassageKind.Elevator:
                 double cabin = options[0] / 2, rear = .1 + options[1];
                 Code = Join(
-                    $"floor = {B(-2.9, .1, -.12, 0, -1.9, 1.9)} | {Oak}",
+                    $"floor = {B(-3.5, .1, -.12, 0, -1.9, 1.9)} | {Oak}",
                     $"floor_cabin = {B(.1, rear, -.12, 0, -cabin, cabin)} | {Metal}",
                     $"walls = {B(-.1, .1, 0, 2.4, -cabin - .35, cabin + .35)} | cut({B(-1, 1, Below, second + .01, -half - .01, half + .01)}) | {Metal}",
                     Frame("x", 0, -.08, .08, second),
@@ -95,7 +97,7 @@ public sealed partial class Passage
             case PassageKind.SideDoor:
                 const double lintel = 2.1, ceiling = 2.45;
                 Code = Join(
-                    $"floor = {B(-3.9, 1.8, -.12, 0, -.1, second + .5)} | add({B(-1.6, 1.8, -.12, 0, -3.2, 0)}) | {Oak}",
+                    $"floor = {B(-4.9, 1.8, -.12, 0, -.1, second + .5)} | add({B(-1.6, 1.8, -.12, 0, -3.95, 0)}) | {Oak}",
                     $"walls = {B(-1.6, 1.8, 0, ceiling, -Wall, second + Wall)} | cut({B(-3, 3, Below, 4, 0, second)}) | cut({B(-half - .01, half + .01, Below, lintel + .01, -1, .5 * second)}) | {Plaster}",
                     Frame("z", 0, -Wall, 0, lintel),
                     $"ceiling = {B(-1.6, 1.8, ceiling, ceiling + .1, -Wall, second + Wall)} | {Plaster}");
@@ -158,7 +160,7 @@ public sealed partial class Passage
     }
 
     /// <summary>기울어진 직육면체는 방향을 보존하고 나머지 입체는 축 정렬 상자들로 분해한다.</summary>
-    public void AddSolid(double[] p)
+    public void AddSolid(double[] p, int surface)
     {
         if (InclinedBox.Read(p) is { } tilted)
         {
@@ -211,7 +213,10 @@ public sealed partial class Passage
                             while (Grow(lo, hi, axis, 1)) hi[axis]++;
                         }
                         var box = new Box(axes[0][lo[0]], axes[0][hi[0] + 1], axes[1][lo[1]], axes[1][hi[1] + 1], axes[2][lo[2]], axes[2][hi[2] + 1]);
-                        if (!Solids.Contains(box)) Solids.Add(box);
+                        // 0: 장애물, 1: 밟을 수 있는 단·문턱, 2: 기준 바닥. 단과 문턱도 짐에는 장애물이다.
+                        if (surface != 2 && !Solids.Contains(box)) Solids.Add(box);
+                        var target = surface == 0 ? Barriers : Floors;
+                        if (!target.Contains(box)) target.Add(box);
                         for (int i = lo[0]; i <= hi[0]; i++)
                             for (int j = lo[1]; j <= hi[1]; j++)
                                 for (int k = lo[2]; k <= hi[2]; k++) covered[i, j, k] = true;

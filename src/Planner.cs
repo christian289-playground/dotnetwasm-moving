@@ -106,7 +106,7 @@ public sealed class Planner
                 if (!Valid(node) || side[node] != 0) continue;
                 // 중심이 승강기 안에 있어도 뒤쪽 끝이 문에 걸리면 문을 닫을 수 없다.
                 var p = At(node);
-                if (elevator && p.X + scene.Orient(p).Bounds.X0 < .1) continue;
+                if (elevator && !scene.FitsCabin(p)) continue;
                 Push(node, -1, 0, 1);
             }
         if (elevator && open[1].Count == 0) State = PlanState.NoCabinPose;

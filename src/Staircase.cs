@@ -5,7 +5,7 @@ public sealed partial class Passage
     /// <summary>첫 구간은 +X, 꺾이는 구간은 -Z, 되돌아오는 구간은 -X로 오른다.</summary>
     sealed class Staircase
     {
-        const double Divider = .2, Exit = 2.3;
+        const double Divider = .2, Exit = 3.15;
         const string Stone = "mat(\"stone\", color=(0.67, 0.66, 0.69), roughness=0.74)";
         const string Rail = "mat(\"handrail\", color=(0.91, 0.56, 0.23), metallic=0.24, roughness=0.38)";
         const string Steel = "mat(\"steel\", color=(0.30, 0.34, 0.42), metallic=0.46, roughness=0.42)";
@@ -33,7 +33,7 @@ public sealed partial class Passage
             Start = (-1.65, returning ? Math.Max(0, .46 - half) : 0);
             var parts = new List<string>();
             var zones = new List<Box> { Flat(-1.8, -.45, returning ? -half : -half - .45, half + .45) };
-            Add("floor", B(-2.8, run, -.12, 0, returning ? -half : -half - .6, half + .65), Oak);
+            Add("floor", B(-3.5, run, -.12, 0, returning ? -half : -half - .9, half + .9), Oak);
             Add("ceiling_beam", B(-.45, 0, beam, beam + .22, -half - Wall, half + Wall), Plaster);
             Flight(0, 0, 0, 0, shape == StairShape.Single);
             switch (shape)
@@ -75,7 +75,7 @@ public sealed partial class Passage
                     Side(other - half - Wall, other - half, 1);
                     Side(half, half + Wall, 1);
                     EndWall(other - half, half, 1);
-                    Add("walls_divider", B(-2.8, length, -.12, high, -half - Divider, -half), Plaster);
+                    Add("walls_divider", B(-3.5, length, -.12, high, -half - Divider, -half), Plaster);
                     if ((rails & 1) != 0)
                     {
                         LandingRail(length + inset - .05, length + inset, -half - Divider - inset, -half + inset);

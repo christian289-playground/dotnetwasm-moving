@@ -232,8 +232,58 @@ await verify(async (page, checkPage) => {
   await plan('found');
   assert.ok((await finish())[0] > 1, '문지방 위에서 경로를 다시 찾지 못함');
 
-  await page.click('summary');
+  await page.click('.notes summary');
   const [download] = await Promise.all([page.waitForEvent('download'), page.click('#save')]);
   assert.equal(readFileSync(await download.path()).toString('latin1', 0, 4), 'glTF');
+
+  // 세로로 짐을 나르는 두 작업자의 분담은 질량과 무게중심에 따라 바뀐다.
+  await page.click('#unpack');
+  await choose('종이 상자', '방문');
+  await slide('#sill', 0);
+  await slide('#width', 95);
+  await page.check('#workers');
+  await page.fill('#cargo-mass', '40');
+  await page.fill('#packing-mass', '4');
+  await page.click('.crew-detail:last-child summary');
+  await page.click('#center-mass');
+  const loads = () => page.locator('#worker-loads output').evaluateAll(rows => rows.map(row => parseFloat(row.textContent)));
+  assert.deepEqual(await loads(), [22, 22]);
+  await page.fill('#worker-limit', '25');
+  await plan('found');
+  await page.click('#peak');
+  assert.equal(Math.max(...await loads()), 22);
+  await slide('#mass-z', 50);
+  await plan('blocked');
+  assert.match(await page.textContent('#verdict'), /무게중심/);
+  await page.click('#center-mass');
+  await slide('#mass-x', 25);
+  const uneven = await loads();
+  assert.ok(Math.abs(uneven[0] + uneven[1] - 44) < .1 && uneven[1] > 30);
+  await plan('blocked');
+  assert.match(await page.textContent('#verdict'), /하중/);
+  await page.click('#center-mass');
+  await page.selectOption('#grip', '3');
+  assert.deepEqual(await loads(), [11, 11, 11, 11]);
+
+  // 상자는 들어가지만 작업자의 어깨가 걸리는 문. 짧은 팔로 닿지 않는 자세도 걸러낸다.
+  await page.selectOption('#grip', '1');
+  await slide('#width', 55);
+  await slide('#shoulder-width', 64);
+  await page.waitForSelector('.stage[aria-busy=false]');
+  await page.focus('#scene');
+  await page.keyboard.down('ArrowRight');
+  try {
+    await page.waitForFunction(() => moving.state()[7] === 1);
+  } finally {
+    await page.keyboard.up('ArrowRight');
+  }
+  assert.ok((await state())[0] < -.65, '작업자가 문틀을 통과해 버림');
+  assert.match(await page.textContent('#touch'), /작업자/);
+  await slide('#arm-length', 50);
+  await slide('#grip-height', 15);
+  await plan('blocked');
+  assert.match(await page.textContent('#verdict'), /팔/);
+  await page.uncheck('#workers');
+  await plan('found');
   await checkPage();
 });
