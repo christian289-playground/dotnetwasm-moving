@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { verify } from './browser.mjs';
+import { compareRenderers } from './renderers.mjs';
 
 await verify(async (page, checkPage) => {
+  await compareRenderers(page, '.stage');
+
   const settle = result => page.waitForSelector(`body[data-result=${result}]`, { timeout: 120000 });
   const state = () => page.evaluate(() => moving.state());
   const grab = async which => {
