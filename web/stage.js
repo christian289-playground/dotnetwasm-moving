@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createCrewView } from './crew.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { createSwitch } from '../silk/switch.js';
 import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
 
 const MAX_CONTACTS = 12;
@@ -18,6 +19,7 @@ const views = [
 /** 장면 그리기만 맡는다. 충돌과 경로는 모두 C#에서 받는다. */
 export function createStage(canvas) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  const output = createSwitch(renderer);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
   renderer.shadowMap.enabled = true;
@@ -283,10 +285,11 @@ export function createStage(canvas) {
     requestAnimationFrame(() => {
       queued = false;
       fitRings();
-      renderer.render(scene, camera);
+      output.render(scene, camera);
     });
   }
   controls.addEventListener('change', draw);
+  output.mount(document.querySelector('.intro'), draw);
   controls.addEventListener('start', () => { turned = true; });
 
   function resize() {
