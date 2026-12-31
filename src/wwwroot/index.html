@@ -199,8 +199,10 @@
     <article id="dev-notes" class="dev" aria-labelledby="dev-title">
       <h2 id="dev-title">개발 노트</h2>
       <section>
-        <h3>3D 렌더링은 Three.js가 합니다</h3>
-        <p><b>Three.js 0.188</b>의 <code>WebGLRenderer</code>가 WebGL 2로 장면을 그립니다. 가구를 끌면 C#이 벽에 부딪히지 않고 갈 수 있는 위치와 각도를 계산하고, Three.js가 그 자세로 가구를 그립니다. 무게나 중력은 계산하지 않습니다.</p>
+        <h3>같은 이사 장면을 그리는 두 렌더러</h3>
+        <p>기본 렌더러는 <b>Three.js 0.188</b>입니다. 제목 옆에서 <b>Silk.NET</b>을 고르면 그때만 별도 .NET 런타임을 포함해 약 3.5 MB를 더 내려받습니다. 불러오거나 그리는 데 실패하면 안내를 표시하고 Three.js로 돌아갑니다.</p>
+        <p>가구를 끌면 C#이 벽에 부딪히지 않고 갈 수 있는 위치와 각도를 계산합니다. 렌더러를 바꿔도 충돌 판정과 운반 하중은 달라지지 않습니다. GLB 읽기, 시점 조작, 가구 집기와 시작할 때 만드는 가구 미리보기는 항상 Three.js가 맡습니다.</p>
+        <p>Silk.NET을 선택하면 <a href="https://github.com/christian289-playground/dotnetwasm-moving/blob/master/silk/bridge.js">bridge.js</a>가 장면과 Three.js가 완성한 셰이더 코드를 C#에 전달합니다. C#은 버퍼와 텍스처를 관리하고, 보이는 물체의 그리기 순서를 정하고, 그림자 맵과 셰이더 입력값을 준비한 뒤 Silk.NET.OpenGLES로 WebGL 2를 호출합니다.</p>
         <ul>
           <li><b>재질과 빛</b> 가구는 GLB에 든 물리 기반 재질을 씁니다. 실내 환경광에 그림자를 만드는 주 조명과 푸른 보조 조명을 더하고 ACES 톤 매핑으로 마무리합니다.</li>
           <li><b>잘린 벽</b> 복도 안을 볼 수 있도록 벽 위쪽은 반투명하게 그립니다. ‘벽 전체’를 켜서 비교해 보세요. 화면에서 보이는 높이만 달라지고 충돌 검사에는 항상 벽 전체를 씁니다.</li>
@@ -216,7 +218,8 @@
           <tbody>
             <tr><th scope="row">.NET 11 WebAssembly</th><td>통로 설계, 충돌 판정, 경로 탐색. Blazor 없이 JSExport로 호출</td><td><a href="https://github.com/christian289-playground/dotnetwasm-moving/tree/master/src">src/</a></td></tr>
             <tr><th scope="row">Sculta WASM</th><td>C#이 쓴 코드로 벽·문틀·계단 입체 생성, GLB 내보내기</td><td><a href="https://github.com/christian289-playground/dotnetwasm-moving/blob/master/src/Passage.cs">Passage.cs</a></td></tr>
-            <tr><th scope="row">Three.js</th><td>3D 렌더링, 시점 조작, 가구 집기</td><td><a href="https://github.com/christian289-playground/dotnetwasm-moving/blob/master/web/stage.js">stage.js</a></td></tr>
+            <tr><th scope="row">Three.js</th><td>기본 렌더링, 가구 미리보기, 시점 조작, 가구 집기</td><td><a href="https://github.com/christian289-playground/dotnetwasm-moving/blob/master/web/stage.js">stage.js</a></td></tr>
+            <tr><th scope="row">Silk.NET.OpenGLES</th><td>선택 시 C#으로 이사 장면 그리기</td><td><a href="https://github.com/christian289-playground/dotnetwasm-moving/blob/master/silk/Frame.cs">Frame.cs</a></td></tr>
             <tr><th scope="row">NVIDIA SimReady</th><td>실제 치수의 가구 모형과 볼록 충돌체</td><td><a href="https://github.com/christian289-playground/dotnetwasm-moving/blob/master/web/lab.js">lab.js</a></td></tr>
           </tbody>
         </table></div>
@@ -270,7 +273,7 @@
       </section>
       <section>
         <h3>빌드와 검사</h3>
-        <p><code>npm run build</code>가 .NET 게시와 esbuild 묶기를 함께 하고, <code>npm test</code>가 Chrome으로 실제 페이지를 조작합니다. 좁은 폭에서 막히는지, 재생하는 61개 시점에서 벽과 겹치지 않는지, 벽 너머로 끌어도 멈추는지를 확인합니다. GitHub Actions는 이 검사를 통과한 결과만 게시합니다.</p>
+        <p><code>npm run build</code>가 시뮬레이터와 Silk.NET 렌더러를 따로 게시하고 자바스크립트를 esbuild로 묶습니다. <code>npm test</code>는 Chrome에서 첫 장면을 두 렌더러로 그려 픽셀을 비교합니다. 좁은 폭에서 막히는지, 재생하는 61개 시점에서 벽과 겹치지 않는지, 벽 너머로 끌어도 멈추는지도 확인합니다. GitHub Actions는 이 검사를 통과한 결과만 게시합니다.</p>
       </section>
     </article>
   </main>
